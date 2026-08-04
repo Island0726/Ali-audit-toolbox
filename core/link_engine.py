@@ -9,11 +9,13 @@ from collections import defaultdict
 import openpyxl
 
 
-# 公式中的外部引用模式
-# 匹配: 'C:\path\[file.xlsx]Sheet'! 或 [file.xlsx] 或 '\\server\share\[file.xlsx]Title'!
+# 公式外部引用：匹配 'path[file]sheet'! 或 [file]sheet! 或 [file]!
 _EXTERNAL_REF_RE = re.compile(
-    r"""'((?:[^']|'')*?\[[^\]]+\](?:[^']|'')*?)'|    # 'path[file.xlsx]sheet'
-       \[([^\]]+)\]                                 # [file.xlsx]
+    r"""'([^']*\[[^\]]+\][^']*)'!   # 'C:\path\[file.xlsx]Sheet'!
+       |
+       (\[[^\]]+\][^!\s,]+)!        # [file.xlsx]Sheet! 或 [file.xlsx]!
+       |
+       (\[[^\]]+\])                 # 孤立 [file.xlsx]（无sheet名，无!）
     """,
     re.VERBOSE,
 )
@@ -131,10 +133,11 @@ class LinkEngine:
             wb.close()
 
     def _parse_refs(self, formula: str) -> list[str]:
-        """从公式文本中提取外部引用"""
+        """从公式文本中提取完整的外部引用（含路径、文件名、工作表名）"""
         refs: list[str] = []
         for m in _EXTERNAL_REF_RE.finditer(formula):
-            ref = (m.group(1) or m.group(2)).strip("'")
+            # group(1): 单引号路径引用, group(2): 无引号引用, group(3): 孤立[file]
+            ref = m.group(1) or m.group(2) or m.group(3)
             if ref and ref not in refs:
                 refs.append(ref)
         return refs
