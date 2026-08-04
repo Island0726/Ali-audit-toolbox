@@ -7,6 +7,7 @@ from dataclasses import dataclass, field
 from collections import defaultdict
 
 import openpyxl
+from zipfile import ZipFile
 
 
 # 公式中的外部引用：'path'! 或 [file] 格式
@@ -97,39 +98,64 @@ class LinkEngine:
     ) -> None:
         wb = openpyxl.load_workbook(file_path, data_only=False)
         try:
+            # 1. 单元格公式
             for sheet_name in wb.sheetnames:
                 ws = wb[sheet_name]
                 for row in ws.iter_rows():
                     for cell in row:
-                        # 公式中的外部引用
                         if isinstance(cell.value, str) and cell.value.startswith("="):
                             for ref in self._parse_refs(cell.value):
-                                if ref not in links:
-                                    links[ref] = LinkInfo(link=ref)
-                                links[ref].occurrences.append(LinkOccurrence(
-                                    file_path=file_path,
-                                    sheet_name=sheet_name,
-                                    cell_ref=cell.coordinate,
-                                    link_type="formula",
-                                    full_formula=cell.value,
-                                ))
-                                links[ref].formula_count += 1
+                                self._add_link(links, ref, file_path, sheet_name,
+                                               cell.coordinate, "formula", cell.value)
 
-                        # 超链接
                         if cell.hyperlink and cell.hyperlink.target:
                             target = cell.hyperlink.target.strip()
                             if target and not target.startswith("#"):
-                                if target not in links:
-                                    links[target] = LinkInfo(link=target)
-                                links[target].occurrences.append(LinkOccurrence(
-                                    file_path=file_path,
-                                    sheet_name=sheet_name,
-                                    cell_ref=cell.coordinate,
-                                    link_type="hyperlink",
-                                ))
-                                links[target].hyperlink_count += 1
+                                self._add_link(links, target, file_path, sheet_name,
+                                               cell.coordinate, "hyperlink")
+
+            # 2. 定义名称中的外部引用
+            for dn in wb.defined_names.definedName:
+                if hasattr(dn, 'attr_text') and dn.attr_text:
+                    for ref in self._parse_refs(str(dn.attr_text)):
+                        self._add_link(links, ref, file_path, "", "", "defined_name",
+                                       str(dn.attr_text))
+
+            # 4. 直接从 ZIP 读取外部链接关系文件
+            self._extract_from_zip_rels(file_path, links)
         finally:
             wb.close()
+
+    def _add_link(
+        self, links: dict, ref: str, file_path: str,
+        sheet_name: str, cell_ref: str, link_type: str,
+        full_formula: str = ""
+    ) -> None:
+        if ref not in links:
+            links[ref] = LinkInfo(link=ref)
+        links[ref].occurrences.append(LinkOccurrence(
+            file_path=file_path,
+            sheet_name=sheet_name,
+            cell_ref=cell_ref,
+            link_type=link_type,
+            full_formula=full_formula,
+        ))
+        if link_type == "hyperlink":
+            links[ref].hyperlink_count += 1
+        else:
+            links[ref].formula_count += 1
+
+    def _resolve_relation_target(self, wb, rel_id: str) -> str | None:
+        """从工作簿关系中解析外部链接的目标路径"""
+        if not rel_id:
+            return None
+        try:
+            for rel in wb.rels:
+                if rel.id == rel_id:
+                    return rel.target
+        except Exception:
+            pass
+        return None
 
     def _parse_refs(self, formula: str) -> list[str]:
         """从公式文本提取外部引用（仅文件路径部分，不含工作表名）"""
@@ -171,6 +197,39 @@ class LinkEngine:
         return ref
 
     # ── 执行替换 ──
+
+    def _extract_from_zip_rels(
+        self, file_path: str, links: dict[str, LinkInfo]
+    ) -> None:
+        """直接从 xlsx ZIP 中读取外部链接目标路径"""
+        try:
+            with ZipFile(file_path, 'r') as zf:
+                # 读取 workbook.xml.rels 查找 externalLink 关系
+                rels_path = 'xl/_rels/workbook.xml.rels'
+                if rels_path in zf.namelist():
+                    import xml.etree.ElementTree as ET
+                    tree = ET.parse(zf.open(rels_path))
+                    ns = {'r': 'http://schemas.openxmlformats.org/package/2006/relationships'}
+                    for rel_elem in tree.findall('.//r:Relationship', ns):
+                        rel_type = rel_elem.get('Type', '')
+                        target = rel_elem.get('Target', '')
+                        # externalLink 类型的关系
+                        if 'externalLink' in rel_type and target:
+                            # 解析相对路径得到绝对路径
+                            abs_target = self._resolve_target(file_path, target)
+                            self._add_link(links, abs_target, file_path, "", "",
+                                           "external_link")
+        except Exception:
+            pass  # 非 xlsx 格式则跳过
+
+    @staticmethod
+    def _resolve_target(file_path: str, target: str) -> str:
+        """将相对路径的目标解析为绝对路径"""
+        if os.path.isabs(target):
+            return target
+        base_dir = os.path.dirname(file_path)
+        resolved = os.path.normpath(os.path.join(base_dir, target))
+        return resolved
 
     def execute(
         self,

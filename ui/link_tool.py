@@ -6,9 +6,10 @@ from PySide6.QtWidgets import (
     QWidget, QVBoxLayout, QHBoxLayout, QLabel, QLineEdit,
     QPushButton, QTableWidget, QTableWidgetItem, QHeaderView,
     QFileDialog, QCheckBox, QProgressBar, QMessageBox,
-    QGroupBox, QButtonGroup, QRadioButton, QSplitter, QFrame,
+    QGroupBox, QButtonGroup, QRadioButton,
 )
 from PySide6.QtCore import Qt, Signal
+from PySide6.QtGui import QColor
 
 from core.link_engine import LinkEngine, LinkInfo
 
@@ -16,7 +17,7 @@ from core.link_engine import LinkEngine, LinkInfo
 class RadioGroup(QWidget):
     """替换/断开 单选组"""
 
-    value_changed = Signal(int)  # 0=替换, 1=断开
+    value_changed = Signal(int)
 
     def __init__(self, parent=None):
         super().__init__(parent)
@@ -38,11 +39,6 @@ class RadioGroup(QWidget):
 
     def value(self) -> int:
         return self._group.checkedId()
-
-    def set_value(self, v: int) -> None:
-        btn = self._group.button(v)
-        if btn:
-            btn.setChecked(True)
 
 
 class LinkTool(QWidget):
@@ -110,57 +106,21 @@ class LinkTool(QWidget):
         scan_row.addStretch()
         layout.addLayout(scan_row)
 
-        # ── 上下分栏：链接列表 + 影响范围 ──
-        splitter = QSplitter(Qt.Vertical)
-
-        # 上部：链接列表
-        top_widget = QWidget()
-        top_layout = QVBoxLayout(top_widget)
-        top_layout.setContentsMargins(0, 0, 0, 0)
-
-        top_label = QLabel("外部链接列表（去重），请选择操作并填写新链接：")
-        top_label.setStyleSheet("font-weight: bold; color: #1d1d1f;")
-        top_layout.addWidget(top_label)
+        # ── 链接列表 ──
+        list_label = QLabel("外部链接列表（去重），请选择操作并填写新链接：")
+        list_label.setStyleSheet("font-weight: bold;")
+        layout.addWidget(list_label)
 
         self.link_table = QTableWidget()
-        self.link_table.setColumnCount(4)
-        self.link_table.setHorizontalHeaderLabels(["原外部链接", "类型", "操作", "替换为"])
+        self.link_table.setColumnCount(3)
+        self.link_table.setHorizontalHeaderLabels(["原外部链接", "操作", "替换为"])
         self.link_table.horizontalHeader().setSectionResizeMode(0, QHeaderView.Stretch)
         self.link_table.horizontalHeader().setSectionResizeMode(1, QHeaderView.ResizeToContents)
-        self.link_table.horizontalHeader().setSectionResizeMode(2, QHeaderView.ResizeToContents)
-        self.link_table.horizontalHeader().setSectionResizeMode(3, QHeaderView.Stretch)
+        self.link_table.horizontalHeader().setSectionResizeMode(2, QHeaderView.Stretch)
         self.link_table.setEditTriggers(QTableWidget.NoEditTriggers)
         self.link_table.setAlternatingRowColors(True)
-        self.link_table.setMinimumHeight(150)
-        top_layout.addWidget(self.link_table)
-
-        splitter.addWidget(top_widget)
-
-        # 下部：影响范围
-        bottom_widget = QWidget()
-        bottom_layout = QVBoxLayout(bottom_widget)
-        bottom_layout.setContentsMargins(0, 0, 0, 0)
-
-        impact_label = QLabel("影响范围预览（选中上方某条链接后显示）：")
-        impact_label.setStyleSheet("font-weight: bold; color: #1d1d1f;")
-        bottom_layout.addWidget(impact_label)
-
-        self.impact_table = QTableWidget()
-        self.impact_table.setColumnCount(4)
-        self.impact_table.setHorizontalHeaderLabels(["文件", "工作表", "单元格", "类型"])
-        self.impact_table.horizontalHeader().setSectionResizeMode(0, QHeaderView.Stretch)
-        self.impact_table.horizontalHeader().setSectionResizeMode(1, QHeaderView.ResizeToContents)
-        self.impact_table.horizontalHeader().setSectionResizeMode(2, QHeaderView.ResizeToContents)
-        self.impact_table.horizontalHeader().setSectionResizeMode(3, QHeaderView.ResizeToContents)
-        self.impact_table.setEditTriggers(QTableWidget.NoEditTriggers)
-        self.impact_table.setAlternatingRowColors(True)
-        self.impact_table.setMinimumHeight(100)
-        bottom_layout.addWidget(self.impact_table)
-
-        splitter.addWidget(bottom_widget)
-        splitter.setStretchFactor(0, 2)
-        splitter.setStretchFactor(1, 1)
-        layout.addWidget(splitter, 1)
+        self.link_table.setMinimumHeight(200)
+        layout.addWidget(self.link_table, 1)
 
         # ── 底部按钮 ──
         btn_row = QHBoxLayout()
@@ -187,9 +147,6 @@ class LinkTool(QWidget):
         btn_row.addWidget(self.btn_execute)
         layout.addLayout(btn_row)
         layout.addWidget(self.progress_bar)
-
-        # 选中链接行时更新影响范围
-        self.link_table.itemSelectionChanged.connect(self._on_link_selected)
 
     # ── 公共方法 ──
 
@@ -226,9 +183,8 @@ class LinkTool(QWidget):
         self.btn_scan.setEnabled(False)
         self.btn_scan.setText("扫描中...")
         self.progress_bar.setVisible(True)
-        self.progress_bar.setMaximum(0)  # 不确定进度
+        self.progress_bar.setMaximum(0)
         self.status_message.emit("正在扫描外部链接...")
-        # 强制刷新 UI
         from PySide6.QtWidgets import QApplication
         QApplication.processEvents()
 
@@ -257,72 +213,35 @@ class LinkTool(QWidget):
         self._edit_replacements: list[QLineEdit] = []
 
         for row, (link, info) in enumerate(self._links.items()):
-            # 原链接
-            self.link_table.setItem(row, 0, QTableWidgetItem(link))
-
-            # 类型
-            parts = []
-            if info.formula_count:
-                parts.append(f"公式×{info.formula_count}")
-            if info.hyperlink_count:
-                parts.append(f"超链接×{info.hyperlink_count}")
-            self.link_table.setItem(row, 1, QTableWidgetItem(" + ".join(parts)))
+            # 原链接 — 显式设置文字颜色确保可见
+            item = QTableWidgetItem(link)
+            item.setForeground(QColor(29, 29, 31))
+            self.link_table.setItem(row, 0, item)
 
             # 操作（替换/断开）
             rg = RadioGroup()
             rg.value_changed.connect(lambda v, r=row: self._on_operation_changed(r, v))
-            self.link_table.setCellWidget(row, 2, rg)
+            self.link_table.setCellWidget(row, 1, rg)
             self._radio_groups.append(rg)
 
             # 替换为
             edit = QLineEdit()
             edit.setPlaceholderText("输入新链接...")
-            self.link_table.setCellWidget(row, 3, edit)
+            self.link_table.setCellWidget(row, 2, edit)
             self._edit_replacements.append(edit)
 
         self.link_table.resizeRowsToContents()
 
     def _on_operation_changed(self, row: int, value: int) -> None:
-        """切换替换/断开时，启用/禁用输入框"""
         edit = self._edit_replacements[row]
         if value == 1:  # 断开
             edit.setEnabled(False)
             edit.setPlaceholderText("断开模式，不需填写")
             edit.setStyleSheet("background-color: #f0f0f0; color: #999;")
-        else:  # 替换
+        else:
             edit.setEnabled(True)
             edit.setPlaceholderText("输入新链接...")
             edit.setStyleSheet("")
-
-    def _on_link_selected(self) -> None:
-        """选中链接时更新影响范围表"""
-        rows = set(item.row() for item in self.link_table.selectedItems())
-        if not rows:
-            self.impact_table.setRowCount(0)
-            return
-
-        link_keys = list(self._links.keys())
-        total = 0
-        for row in rows:
-            if row < len(link_keys):
-                total += len(self._links[link_keys[row]].occurrences)
-
-        self.impact_table.setRowCount(total)
-        idx = 0
-        for row in sorted(rows):
-            if row >= len(link_keys):
-                continue
-            info = self._links[link_keys[row]]
-            for occ in info.occurrences:
-                self.impact_table.setItem(idx, 0,
-                    QTableWidgetItem(os.path.basename(occ.file_path)))
-                self.impact_table.setItem(idx, 1,
-                    QTableWidgetItem(occ.sheet_name))
-                self.impact_table.setItem(idx, 2,
-                    QTableWidgetItem(occ.cell_ref))
-                self.impact_table.setItem(idx, 3,
-                    QTableWidgetItem(occ.link_type))
-                idx += 1
 
     def _on_execute(self) -> None:
         replacements: dict[str, str] = {}
@@ -331,11 +250,11 @@ class LinkTool(QWidget):
         link_keys = list(self._links.keys())
         for row, key in enumerate(link_keys):
             rg = self._radio_groups[row]
-            if rg.value() == 0:  # 替换
+            if rg.value() == 0:
                 new_val = self._edit_replacements[row].text().strip()
                 if new_val:
                     replacements[key] = new_val
-            else:  # 断开
+            else:
                 breaks.add(key)
 
         if not replacements and not breaks:
@@ -360,7 +279,6 @@ class LinkTool(QWidget):
         self.btn_execute.setEnabled(False)
         self.progress_bar.setVisible(True)
         self.progress_bar.setMaximum(len(self._files))
-        self.progress_bar.setValue(0)
         self.status_message.emit("正在执行...")
 
         result = self._engine.execute(self._files, replacements, breaks)
@@ -385,5 +303,4 @@ class LinkTool(QWidget):
             f"替换完成: {result.replaced} 替换, {result.broken} 断开, {result.failed} 失败"
         )
 
-        # 重新扫描以刷新
         self._on_scan()
