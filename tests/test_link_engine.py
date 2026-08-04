@@ -159,3 +159,52 @@ class TestLinkEngine:
         wb = openpyxl.load_workbook(files[0])
         assert wb.active["B1"].hyperlink is None
         wb.close()
+
+    def test_replace_external_link_rels(self, engine, temp_dir):
+        """替换 externalLink*.xml.rels 中的 Target 路径"""
+        from zipfile import ZipFile
+        import shutil
+
+        # 准备外部文件
+        ext_path = os.path.join(temp_dir, "外部数据.xlsm")
+        with open(ext_path, "w") as f:
+            f.write("test")
+
+        # 准备主文件
+        wb = openpyxl.Workbook()
+        ws = wb.active
+        ws["A1"] = "=[1]Sheet1!A1"
+        main_path = os.path.join(temp_dir, "main_rel.xlsx")
+        wb.save(main_path)
+        wb.close()
+
+        # 注入 externalLink1.xml.rels
+        new_path = main_path + ".new"
+        with ZipFile(main_path) as zin, ZipFile(new_path, "w") as zout:
+            for item in zin.infolist():
+                zout.writestr(item, zin.read(item.filename))
+            zout.writestr(
+                "xl/externalLinks/externalLink1.xml",
+                '<?xml version="1.0"?><externalLink xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main">'
+                '<externalBook xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships" r:id="rId1"/></externalLink>',
+            )
+            zout.writestr(
+                "xl/externalLinks/_rels/externalLink1.xml.rels",
+                '<?xml version="1.0"?><Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">'
+                f'<Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/externalLinkPath" Target="{ext_path}" TargetMode="External"/>'
+                "</Relationships>",
+            )
+        os.replace(new_path, main_path)
+
+        # 执行替换
+        new_target = "/Users/test/new-path.xlsm"
+        result = engine.execute([main_path], {ext_path: new_target}, set())
+        assert result.replaced >= 1
+
+        # 验证 rels 已被修改
+        with ZipFile(main_path) as zf:
+            rels_content = zf.read(
+                "xl/externalLinks/_rels/externalLink1.xml.rels"
+            ).decode()
+        assert new_target in rels_content
+        assert ext_path not in rels_content

@@ -379,19 +379,84 @@ class LinkEngine:
         replacements: dict[str, str],
         breaks: set[str],
     ) -> ExecuteResult:
+        """执行替换：
+        1. 修改公式中的外部引用路径
+        2. 修改超链接目标
+        3. 修改 xl/externalLinks/_rels/externalLink*.xml.rels 中的 Target
+        """
         result = ExecuteResult()
         for fp in files:
             try:
-                changed, r, b = self._process_file(fp, replacements, breaks)
-                result.replaced += r
-                result.broken += b
-                if not changed:
-                    continue
-                self._apply_and_save(fp, replacements, breaks)
+                # 1. 处理 externalLink*.xml.rels 中的路径（最关键）
+                r_rels, b_rels = self._process_external_link_rels(fp, replacements, breaks)
+                result.replaced += r_rels
+                result.broken += b_rels
+
+                # 2. 处理公式和超链接
+                has_change, r_fb, b_fb = self._process_file(fp, replacements, breaks)
+                result.replaced += r_fb
+                result.broken += b_fb
+                if has_change:
+                    self._apply_and_save(fp, replacements, breaks)
             except Exception as e:
                 result.failed += 1
                 result.errors.append(f"{os.path.basename(fp)}: {e}")
         return result
+
+    def _process_external_link_rels(
+        self, fp: str, replacements: dict[str, str], breaks: set[str]
+    ) -> tuple[int, int]:
+        """修改 xlsx ZIP 中的 externalLink*.xml.rels 中的 Target 路径。
+        
+        返回 (replaced_count, broken_count)。
+        """
+        import shutil as _shutil
+        from io import BytesIO
+
+        r_count = 0
+        b_count = 0
+        modified = False
+
+        # 用临时文件覆盖 ZIP
+        tmp_path = fp + ".tmp"
+        try:
+            with ZipFile(fp, 'r') as zin:
+                with ZipFile(tmp_path, 'w', zin.filelist[0].compress_type if zin.filelist else None) as zout:
+                    for item in zin.infolist():
+                        data = zin.read(item.filename)
+                        # 检查是否是 externalLink*.xml.rels
+                        if (item.filename.startswith('xl/externalLinks/_rels/')
+                                and item.filename.endswith('.xml.rels')):
+                            tree = ET.fromstring(data)
+                            for rel in tree.findall(f'{{{REL_NS}}}Relationship'):
+                                target = rel.get('Target', '')
+                                if not target:
+                                    continue
+                                if 'externalLinkPath' in rel.get('Type', ''):
+                                    if target in replacements:
+                                        rel.set('Target', replacements[target])
+                                        r_count += 1
+                                        modified = True
+                                    elif target in breaks:
+                                        # 断开链接：将 Target 置空（使其无效）
+                                        rel.set('Target', '')
+                                        b_count += 1
+                                        modified = True
+                            if modified:
+                                import xml.etree.ElementTree as _ET
+                                data = _ET.tostring(
+                                    tree, encoding='UTF-8', xml_declaration=True
+                                )
+                        zout.writestr(item, data)
+            if modified:
+                _shutil.move(tmp_path, fp)
+            else:
+                os.remove(tmp_path)
+        except Exception:
+            if os.path.exists(tmp_path):
+                os.remove(tmp_path)
+            raise
+        return r_count, b_count
 
     def _process_file(self, fp, replacements, breaks):
         has_change = False
