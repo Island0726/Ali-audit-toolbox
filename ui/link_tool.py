@@ -120,6 +120,9 @@ class LinkTool(QWidget):
         self.link_table.setEditTriggers(QTableWidget.NoEditTriggers)
         self.link_table.setAlternatingRowColors(True)
         self.link_table.setMinimumHeight(200)
+        # 关键：开启自动换行 + 自动行高，长路径才能完整显示
+        self.link_table.setWordWrap(True)
+        self.link_table.verticalHeader().setSectionResizeMode(QHeaderView.ResizeToContents)
         layout.addWidget(self.link_table, 1)
 
         # ── 底部按钮 ──
@@ -213,9 +216,10 @@ class LinkTool(QWidget):
         self._edit_replacements: list[QLineEdit] = []
 
         for row, (link, info) in enumerate(self._links.items()):
-            # 原链接 — 显式设置文字颜色确保可见
+            # 原链接 — 显式设置文字颜色 + 允许换行
             item = QTableWidgetItem(link)
             item.setForeground(QColor(29, 29, 31))
+            item.setToolTip(link)  # hover 查看完整路径
             self.link_table.setItem(row, 0, item)
 
             # 操作（替换/断开）
