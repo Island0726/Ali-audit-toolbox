@@ -103,8 +103,11 @@ class RenameTool(QWidget):
         self.edit_mapping_file.setPlaceholderText("选择对照表文件 (.xlsx / .csv)")
         self.btn_load_mapping = QPushButton("导入对照表")
         self.btn_load_mapping.clicked.connect(self._on_load_mapping)
+        self.btn_export_names = QPushButton("导出文件名")
+        self.btn_export_names.clicked.connect(self._on_export_names)
         file_row.addWidget(self.edit_mapping_file, 1)
         file_row.addWidget(self.btn_load_mapping)
+        file_row.addWidget(self.btn_export_names)
         tb_layout.addLayout(file_row)
 
         col_row = QHBoxLayout()
@@ -254,6 +257,34 @@ class RenameTool(QWidget):
             self.status_message.emit(f"已加载对照表: {os.path.basename(file_path)}")
         except Exception as e:
             QMessageBox.critical(self, "错误", f"无法读取对照表:\n{e}")
+
+    def _on_export_names(self) -> None:
+        """导出当前文件夹中的文件名到 Excel 对照表模板"""
+        if not self._files:
+            QMessageBox.warning(self, "提示", "请先选择文件夹")
+            return
+
+        save_path, _ = QFileDialog.getSaveFileName(
+            self, "导出文件名", "文件重命名对照表.xlsx",
+            "Excel 文件 (*.xlsx)"
+        )
+        if not save_path:
+            return
+
+        try:
+            df = pd.DataFrame({
+                "原文件名": [f.filename for f in self._files],
+                "新文件名": "",
+            })
+            df.to_excel(save_path, index=False)
+            self.status_message.emit(f"已导出 {len(self._files)} 个文件名到: {os.path.basename(save_path)}")
+            QMessageBox.information(
+                self, "导出成功",
+                f"已导出 {len(self._files)} 个文件名。\n\n"
+                f"请在 Excel 中填写「新文件名」列，完成后重新导入。"
+            )
+        except Exception as e:
+            QMessageBox.critical(self, "错误", f"导出失败:\n{e}")
 
     def _on_mapping_col_changed(self) -> None:
         if hasattr(self, "_mapping_df") and self.combo_old_col.currentText() and self.combo_new_col.currentText():

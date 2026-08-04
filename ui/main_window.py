@@ -63,6 +63,7 @@ class MainWindow(QMainWindow):
             QListWidget::item {
                 padding: 12px 16px;
                 border-radius: 0;
+                color: #1d1d1f;
             }
             QListWidget::item:selected {
                 background-color: #007AFF;
@@ -70,6 +71,7 @@ class MainWindow(QMainWindow):
             }
             QListWidget::item:hover:!selected {
                 background-color: #e8e8ed;
+                color: #1d1d1f;
             }
         """)
 
