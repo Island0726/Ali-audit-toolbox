@@ -9,15 +9,12 @@ from collections import defaultdict
 import openpyxl
 
 
-# 公式外部引用：匹配到文件名 [file.xlsx] 为止，不含工作表名
-# 'C:\path\[file.xlsx]Sheet'! → C:\path\[file.xlsx]
-# [file.xlsx]Sheet! → [file.xlsx]
+# 公式中的外部引用：'path'! 或 [file] 格式
+# 匹配: '/Users/path/file.xlsx'! 或 '/path/[file.xlsx]Sheet'! 或 [file.xlsx]
 _EXTERNAL_REF_RE = re.compile(
-    r"""'([^']*\[[^\]]+\])[^']*'!   # 'C:\path\[file.xlsx]Sheet'!
+    r"""'([^']+)'!           # '/any/path/possibly[with]brackets'!
        |
-       (\[[^\]]+\])[^!\s,]+!        # [file.xlsx]Sheet!
-       |
-       (\[[^\]]+\])                 # 孤立 [file.xlsx]
+       \[([^\]]+)\]        # [file.xlsx] (bare, no path)
     """,
     re.VERBOSE,
 )
@@ -135,14 +132,43 @@ class LinkEngine:
             wb.close()
 
     def _parse_refs(self, formula: str) -> list[str]:
-        """从公式文本中提取完整的外部引用（含路径、文件名、工作表名）"""
+        """从公式文本提取外部引用（仅文件路径部分，不含工作表名）"""
         refs: list[str] = []
         for m in _EXTERNAL_REF_RE.finditer(formula):
-            # group(1): 单引号路径引用, group(2): 无引号引用, group(3): 孤立[file]
-            ref = m.group(1) or m.group(2) or m.group(3)
+            quoted = m.group(1)  # '/path/to/file.xlsx' or '/path/[file.xlsx]Sheet'
+            bracketed = m.group(2)  # 'file.xlsx' from [file.xlsx]
+
+            if quoted:
+                # 只保留外部引用（含路径分隔符或方括号），过滤内部工作表名
+                if '/' in quoted or '\\' in quoted or '[' in quoted:
+                    # 去掉末尾的工作表名部分（如果有的话）
+                    # 格式: '/path/[file.xlsx]Sheet' → 保留 '/path/[file.xlsx]'
+                    # 格式: '/path/file.xlsx' → 保留 '/path/file.xlsx'
+                    ref = self._strip_sheet_name(quoted)
+                else:
+                    continue
+            elif bracketed:
+                # [file.xlsx] 格式，无路径
+                ref = f"[{bracketed}]"
+            else:
+                continue
+
             if ref and ref not in refs:
                 refs.append(ref)
         return refs
+
+    @staticmethod
+    def _strip_sheet_name(ref: str) -> str:
+        """去掉引用末尾的工作表名，只保留到文件名
+        '/path/[file.xlsx]Sheet' → '/path/[file.xlsx]'
+        '/path/file.xlsx' → '/path/file.xlsx'  (没有方括号则整体就是路径)
+        """
+        # 找到最后一个 ] 的位置，如果后面还有非/\的内容则是工作表名
+        last_bracket = ref.rfind(']')
+        if last_bracket >= 0:
+            # 截断到 ] 为止
+            return ref[:last_bracket + 1]
+        return ref
 
     # ── 执行替换 ──
 
