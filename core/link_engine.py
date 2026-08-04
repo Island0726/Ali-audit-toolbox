@@ -8,14 +8,19 @@ from collections import defaultdict
 
 import openpyxl
 from zipfile import ZipFile
+import xml.etree.ElementTree as ET
 
 
-# 公式中的外部引用：'path'! 或 [file] 格式
-# 匹配: '/Users/path/file.xlsx'! 或 '/path/[file.xlsx]Sheet'! 或 [file.xlsx]
+# 公式中的外部引用：'path'! 或 [file] 或 [N]Sheet 格式
+# 匹配: '/Users/path/file.xlsx'! 或 '/path/[file.xlsx]Sheet'! 或 [file.xlsx] 或 [1]Sheet
 _EXTERNAL_REF_RE = re.compile(
     r"""'([^']+)'!           # '/any/path/possibly[with]brackets'!
        |
-       \[([^\]]+)\]        # [file.xlsx] (bare, no path)
+       \[([0-9]+)\][^!\s,]*!        # [1]Sheet! — 外部链接 ID 引用
+       |
+       \[([^\]]+)\][^!\s,]*!        # [file.xlsx]Sheet! — 带工作表名
+       |
+       \[([^\]]+)\]                 # [file.xlsx] — 坌立文件引用
     """,
     re.VERBOSE,
 )
@@ -96,6 +101,9 @@ class LinkEngine:
     def _extract_from_file(
         self, file_path: str, links: dict[str, LinkInfo]
     ) -> None:
+        # 预读取 externalLink*.xml.rels，建立 [N] → 实际路径映射
+        link_id_map = self._read_external_link_paths(file_path)
+
         wb = openpyxl.load_workbook(file_path, data_only=False)
         try:
             # 1. 单元格公式
@@ -104,7 +112,7 @@ class LinkEngine:
                 for row in ws.iter_rows():
                     for cell in row:
                         if isinstance(cell.value, str) and cell.value.startswith("="):
-                            for ref in self._parse_refs(cell.value):
+                            for ref in self._parse_refs(cell.value, link_id_map):
                                 self._add_link(links, ref, file_path, sheet_name,
                                                cell.coordinate, "formula", cell.value)
 
@@ -117,14 +125,51 @@ class LinkEngine:
             # 2. 定义名称中的外部引用
             for dn in wb.defined_names.definedName:
                 if hasattr(dn, 'attr_text') and dn.attr_text:
-                    for ref in self._parse_refs(str(dn.attr_text)):
+                    for ref in self._parse_refs(str(dn.attr_text), link_id_map):
                         self._add_link(links, ref, file_path, "", "", "defined_name",
                                        str(dn.attr_text))
 
-            # 4. 直接从 ZIP 读取外部链接关系文件
-            self._extract_from_zip_rels(file_path, links)
+            # 3. 从 ZIP 读到的所有外部链接路径，加入列表
+            for path in link_id_map.values():
+                if path not in links:
+                    self._add_link(links, path, file_path, "", "",
+                                   "external_link")
         finally:
             wb.close()
+
+    @staticmethod
+    def _read_external_link_paths(file_path: str) -> dict[str, str]:
+        """读取 xlsx 中 externalLink*.xml.rels，建立 {链接ID: 实际文件路径} 映射
+
+        externalLink1.xml.rels 中 Type='externalLinkPath' 的关系 Target 是实际路径。
+        例: rId2 → /Users/.../数据源.xlsm
+        公式中 [1] 引用的是 externalLink1.xml，所以映射是 1 → /Users/.../数据源.xlsm
+        """
+        id_map: dict[str, str] = {}
+        try:
+            with ZipFile(file_path, 'r') as zf:
+                rels_files = [n for n in zf.namelist()
+                              if n.startswith('xl/externalLinks/_rels/externalLink')
+                              and n.endswith('.xml.rels')]
+                for rels_path in sorted(rels_files):
+                    fname = os.path.basename(rels_path)
+                    # externalLink1.xml.rels → 1
+                    num_part = fname.replace('externalLink', '').replace('.xml.rels', '')
+
+                    ns = {'r': 'http://schemas.openxmlformats.org/package/2006/relationships'}
+                    tree = ET.parse(zf.open(rels_path))
+                    for rel_elem in tree.findall('.//r:Relationship', ns):
+                        rel_type = rel_elem.get('Type', '')
+                        target = rel_elem.get('Target', '')
+                        if 'externalLinkPath' in rel_type and target:
+                            # 优先保留绝对路径
+                            if target.startswith('/'):
+                                id_map[num_part] = target
+                            elif num_part not in id_map:
+                                id_map[num_part] = target
+        except Exception:
+            pass
+        return id_map
 
     def _add_link(
         self, links: dict, ref: str, file_path: str,
@@ -145,37 +190,38 @@ class LinkEngine:
         else:
             links[ref].formula_count += 1
 
-    def _resolve_relation_target(self, wb, rel_id: str) -> str | None:
-        """从工作簿关系中解析外部链接的目标路径"""
-        if not rel_id:
-            return None
-        try:
-            for rel in wb.rels:
-                if rel.id == rel_id:
-                    return rel.target
-        except Exception:
-            pass
-        return None
+    def _parse_refs(self, formula: str, link_id_map: dict[str, str] | None = None) -> list[str]:
+        """从公式文本提取外部引用（仅文件路径部分，不含工作表名）
 
-    def _parse_refs(self, formula: str) -> list[str]:
-        """从公式文本提取外部引用（仅文件路径部分，不含工作表名）"""
+        Args:
+            formula: 公式文本
+            link_id_map: [N] → 实际路径的映射表（从 externalLink*.xml.rels 读取）
+        """
         refs: list[str] = []
+        link_id_map = link_id_map or {}
+
         for m in _EXTERNAL_REF_RE.finditer(formula):
-            quoted = m.group(1)  # '/path/to/file.xlsx' or '/path/[file.xlsx]Sheet'
-            bracketed = m.group(2)  # 'file.xlsx' from [file.xlsx]
+            quoted = m.group(1)            # '/path/file.xlsx'
+            id_ref = m.group(2)            # '1' (from [1])
+            bracketed_sheet = m.group(3)   # 'file.xlsx' from [file.xlsx]Sheet
+            bracketed_only = m.group(4)    # 'file.xlsx' from [file.xlsx]
 
             if quoted:
-                # 只保留外部引用（含路径分隔符或方括号），过滤内部工作表名
+                # 只保留外部引用（路径分隔符或方括号），过滤内部工作表名
                 if '/' in quoted or '\\' in quoted or '[' in quoted:
-                    # 去掉末尾的工作表名部分（如果有的话）
-                    # 格式: '/path/[file.xlsx]Sheet' → 保留 '/path/[file.xlsx]'
-                    # 格式: '/path/file.xlsx' → 保留 '/path/file.xlsx'
                     ref = self._strip_sheet_name(quoted)
                 else:
                     continue
-            elif bracketed:
-                # [file.xlsx] 格式，无路径
-                ref = f"[{bracketed}]"
+            elif id_ref:
+                # [N] 格式：查询映射表得到实际路径
+                if id_ref in link_id_map:
+                    ref = link_id_map[id_ref]
+                else:
+                    ref = f"[{id_ref}]"  # 映射不到时保留 [N]
+            elif bracketed_sheet:
+                ref = f"[{bracketed_sheet}]"
+            elif bracketed_only:
+                ref = f"[{bracketed_only}]"
             else:
                 continue
 
@@ -197,39 +243,6 @@ class LinkEngine:
         return ref
 
     # ── 执行替换 ──
-
-    def _extract_from_zip_rels(
-        self, file_path: str, links: dict[str, LinkInfo]
-    ) -> None:
-        """直接从 xlsx ZIP 中读取外部链接目标路径"""
-        try:
-            with ZipFile(file_path, 'r') as zf:
-                # 读取 workbook.xml.rels 查找 externalLink 关系
-                rels_path = 'xl/_rels/workbook.xml.rels'
-                if rels_path in zf.namelist():
-                    import xml.etree.ElementTree as ET
-                    tree = ET.parse(zf.open(rels_path))
-                    ns = {'r': 'http://schemas.openxmlformats.org/package/2006/relationships'}
-                    for rel_elem in tree.findall('.//r:Relationship', ns):
-                        rel_type = rel_elem.get('Type', '')
-                        target = rel_elem.get('Target', '')
-                        # externalLink 类型的关系
-                        if 'externalLink' in rel_type and target:
-                            # 解析相对路径得到绝对路径
-                            abs_target = self._resolve_target(file_path, target)
-                            self._add_link(links, abs_target, file_path, "", "",
-                                           "external_link")
-        except Exception:
-            pass  # 非 xlsx 格式则跳过
-
-    @staticmethod
-    def _resolve_target(file_path: str, target: str) -> str:
-        """将相对路径的目标解析为绝对路径"""
-        if os.path.isabs(target):
-            return target
-        base_dir = os.path.dirname(file_path)
-        resolved = os.path.normpath(os.path.join(base_dir, target))
-        return resolved
 
     def execute(
         self,
