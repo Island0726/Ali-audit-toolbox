@@ -231,6 +231,11 @@ class LinkTool(QWidget):
             self._edit_replacements.append(edit)
 
         self.link_table.resizeRowsToContents()
+        # 确保最小行高足够显示长路径
+        min_height = 32
+        for row in range(self.link_table.rowCount()):
+            if self.link_table.rowHeight(row) < min_height:
+                self.link_table.setRowHeight(row, min_height)
 
     def _on_operation_changed(self, row: int, value: int) -> None:
         edit = self._edit_replacements[row]
