@@ -3,8 +3,7 @@
 from __future__ import annotations
 
 import sys
-from PySide6.QtWidgets import QApplication, QLabel
-from PySide6.QtCore import Qt
+from PySide6.QtWidgets import QApplication
 
 
 def main() -> None:
@@ -12,11 +11,9 @@ def main() -> None:
     app.setApplicationName("审计工具箱")
     app.setStyle("Fusion")
 
-    # 临时验证窗口，Task 4 替换为 MainWindow
-    label = QLabel("审计工具箱启动成功")
-    label.setAlignment(Qt.AlignCenter)
-    label.setMinimumSize(400, 200)
-    label.show()
+    from ui.main_window import MainWindow
+    window = MainWindow()
+    window.show()
 
     sys.exit(app.exec())
 
