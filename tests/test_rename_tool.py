@@ -87,3 +87,71 @@ class TestRenameTool:
         tool._load_mapping_file(csv_path)
 
         assert tool.combo_old_col.count() >= 2
+
+
+class TestRenameToolEndToEnd:
+    """端到端集成测试：选择文件夹 → 预览 → 执行"""
+
+    @pytest.fixture
+    def temp_dir(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            files = ["report_2023_a.txt", "report_2023_b.txt", "misc_file.txt"]
+            for f in files:
+                with open(os.path.join(tmp, f), "w") as fh:
+                    fh.write("test")
+            yield tmp
+
+    @pytest.fixture
+    def tool(self, qapp):
+        from ui.rename_tool import RenameTool
+        tool = RenameTool()
+        yield tool
+        tool.deleteLater()
+
+    def test_keyword_replace_end_to_end(self, tool, temp_dir):
+        """端到端：关键字替换 — 预览后执行，验证文件确实被改名"""
+        tool.set_folder_path(temp_dir)
+
+        tool.edit_find.setText("2023")
+        tool.edit_replace.setText("2024")
+
+        # 预览
+        tool.btn_preview.click()
+        assert tool.preview_table.rowCount() == 3
+
+        # 直接通过 engine 执行（绕过确认对话框）
+        tool._engine.execute(tool._preview_items, on_conflict="skip")
+
+        files = os.listdir(temp_dir)
+        assert "report_2024_a.txt" in files
+        assert "report_2024_b.txt" in files
+        assert "report_2023_a.txt" not in files
+        assert "report_2023_b.txt" not in files
+
+    def test_table_import_end_to_end(self, tool, temp_dir, qapp):
+        """端到端：对照表导入 — 预览后执行"""
+        import csv
+        csv_path = os.path.join(temp_dir, "mapping.csv")
+        with open(csv_path, "w", newline="", encoding="utf-8") as f:
+            writer = csv.writer(f)
+            writer.writerow(["旧名", "新名"])
+            writer.writerow(["report_2023_a.txt", "report_final_a.txt"])
+            writer.writerow(["misc_file.txt", "other_file.txt"])
+
+        tool.set_folder_path(temp_dir)
+        tool._load_mapping_file(csv_path)
+
+        assert tool.combo_old_col.count() == 2
+        assert tool.combo_new_col.count() == 2
+
+        # 切换到对照表导入标签页
+        tool.tab_widget.setCurrentIndex(1)
+
+        tool.btn_preview.click()
+        assert tool.preview_table.rowCount() == 4  # 3 files + mapping.csv
+
+        tool._engine.execute(tool._preview_items, on_conflict="skip")
+
+        files = os.listdir(temp_dir)
+        assert "report_final_a.txt" in files
+        assert "other_file.txt" in files
