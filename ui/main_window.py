@@ -8,6 +8,7 @@ from PySide6.QtWidgets import (
 from PySide6.QtCore import Qt, QSize
 
 from ui.rename_tool import RenameTool
+from ui.link_tool import LinkTool
 
 
 class MainWindow(QMainWindow):
@@ -24,7 +25,7 @@ class MainWindow(QMainWindow):
             {"name": "多表汇总合并", "icon": "📊", "widget": None},
             {"name": "多簿汇总合并", "icon": "📚", "widget": None},
             {"name": "银行流水核对", "icon": "🏦", "widget": None},
-            {"name": "外部链接提取替换", "icon": "🔗", "widget": None},
+            {"name": "外部链接提取替换", "icon": "🔗", "widget": LinkTool},
         ]
 
         self._widget_instances: dict[int, QWidget] = {}
