@@ -9,13 +9,15 @@ from collections import defaultdict
 import openpyxl
 
 
-# 公式外部引用：匹配 'path[file]sheet'! 或 [file]sheet! 或 [file]!
+# 公式外部引用：匹配到文件名 [file.xlsx] 为止，不含工作表名
+# 'C:\path\[file.xlsx]Sheet'! → C:\path\[file.xlsx]
+# [file.xlsx]Sheet! → [file.xlsx]
 _EXTERNAL_REF_RE = re.compile(
-    r"""'([^']*\[[^\]]+\][^']*)'!   # 'C:\path\[file.xlsx]Sheet'!
+    r"""'([^']*\[[^\]]+\])[^']*'!   # 'C:\path\[file.xlsx]Sheet'!
        |
-       (\[[^\]]+\][^!\s,]+)!        # [file.xlsx]Sheet! 或 [file.xlsx]!
+       (\[[^\]]+\])[^!\s,]+!        # [file.xlsx]Sheet!
        |
-       (\[[^\]]+\])                 # 孤立 [file.xlsx]（无sheet名，无!）
+       (\[[^\]]+\])                 # 孤立 [file.xlsx]
     """,
     re.VERBOSE,
 )

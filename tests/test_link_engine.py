@@ -76,12 +76,12 @@ class TestLinkEngine:
         files = engine.scan_folder(temp_dir)
         links = engine.extract_links(files)
 
-        # [Budget.xlsx]Sheet1 (完整引用含工作表名)
-        assert any("[Budget.xlsx]Sheet1" in k for k in links)
-        # [Data.xlsx]Sheet2
-        assert any("[Data.xlsx]Sheet2" in k for k in links)
-        # C:\审计\2023\[预算表.xlsx]汇总 (完整路径)
-        assert any("预算表.xlsx" in k for k in links)
+        # [Budget.xlsx] (文件引用，不含工作表名)
+        assert "[Budget.xlsx]" in links
+        # [Data.xlsx]
+        assert "[Data.xlsx]" in links
+        # C:\审计\2023\[预算表.xlsx] (完整路径到文件)
+        assert any("预算表.xlsx]" in k for k in links)
 
     def test_extract_hyperlinks(self, engine, temp_dir):
         """提取超链接"""
@@ -114,7 +114,7 @@ class TestLinkEngine:
     def test_replace_formula(self, engine, temp_dir):
         """替换公式中的外部链接"""
         files = [f for f in engine.scan_folder(temp_dir) if "report.xlsx" in f]
-        result = engine.execute(files, {"[Budget.xlsx]Sheet1": "[NewBudget.xlsx]Sheet1"}, set())
+        result = engine.execute(files, {"[Budget.xlsx]": "[NewBudget.xlsx]"}, set())
 
         assert result.replaced >= 1
         assert result.failed == 0
@@ -127,7 +127,7 @@ class TestLinkEngine:
     def test_break_formula(self, engine, temp_dir):
         """断开公式链接"""
         files = [f for f in engine.scan_folder(temp_dir) if "report.xlsx" in f]
-        result = engine.execute(files, {}, {"[Budget.xlsx]Sheet1"})
+        result = engine.execute(files, {}, {"[Budget.xlsx]"})
 
         assert result.broken >= 1
         # 公式应被替换为缓存值（或空）
