@@ -309,6 +309,20 @@ class JournalTool(QWidget):
             self._result_df = result
             self._populate_preview(result)
             self.btn_save.setEnabled(True)
+
+            # 显示对方科目空值诊断
+            debug = self._engine.get_last_debug()
+            if debug.get("empty_total", 0) > 0:
+                reasons = "; ".join(
+                    f"{k}×{v}" for k, v in debug["empty_reasons"].items()
+                )
+                self.status_message.emit(
+                    f"⚠️ 对方科目空值 {debug['empty_total']} 行（{reasons}）"
+                )
+            else:
+                self.status_message.emit(
+                    f"处理完成: {len(result)} 行，{debug.get('voucher_count', 0)} 张凭证"
+                )
         except Exception as e:
             QMessageBox.warning(self, "预览失败", str(e))
             self.btn_save.setEnabled(False)

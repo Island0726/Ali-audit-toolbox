@@ -381,19 +381,16 @@ class JournalEngine:
         """处理序时帐，返回带新列的 DataFrame"""
         df = df.copy()
 
-        # 1. 生成唯一凭证号
         unique_id = self._generate_unique_ids(df, mapping)
-
-        # 2. 拆分科目代码为 4 级
         levels = self._split_levels(df, mapping, hierarchy)
-
-        # 3. 计算对方科目
-        counterpart = self._compute_counterparts(df, mapping)
-
-        # 4. 按指定位置插入新列
+        counterpart, self._last_debug = self._compute_counterparts(df, mapping)
         df = self._insert_columns(df, unique_id, levels, counterpart, mapping)
 
         return df
+
+    def get_last_debug(self) -> dict:
+        """获取上次 process 的调试信息"""
+        return getattr(self, "_last_debug", {})
 
     def _generate_unique_ids(
         self, df: pd.DataFrame, mapping: ColumnMapping
@@ -437,7 +434,19 @@ class JournalEngine:
         mapping: ColumnMapping,
         hierarchy: HierarchyRule,
     ) -> pd.DataFrame:
-        """按 hierarchy 规则将科目代码拆为 4 级，返回各级名称（查表）"""
+        """按 hierarchy 规则将科目代码拆为 4 级，返回各级名称（查表）
+
+        填充规则：三级为空 → 用二级；四级为空 → 用三级
+        """
+        levels_df = self._compute_level_names(df, mapping, hierarchy)
+        return self._fill_level_gaps(levels_df)
+
+    def _compute_level_names(
+        self,
+        df: pd.DataFrame,
+        mapping: ColumnMapping,
+        hierarchy: HierarchyRule,
+    ) -> pd.DataFrame:
         if not mapping.account_code:
             return pd.DataFrame({
                 "一级科目": [""] * len(df),
@@ -449,8 +458,7 @@ class JournalEngine:
         codes = df[mapping.account_code].fillna("").astype(str)
         rows = []
         for code in codes:
-            levels = hierarchy.level_codes(code)  # 各级代码
-            # 查代码 → 名称
+            levels = hierarchy.level_codes(code)
             names = [hierarchy.resolve_name(lv) for lv in levels]
             rows.append(names)
         return pd.DataFrame(
@@ -458,14 +466,32 @@ class JournalEngine:
             columns=["一级科目", "二级科目", "三级科目", "四级科目"],
         )
 
+    @staticmethod
+    def _fill_level_gaps(levels_df: pd.DataFrame) -> pd.DataFrame:
+        """三级空 → 用二级填充；四级空 → 用三级填充"""
+        result = levels_df.copy()
+
+        for i in range(len(result)):
+            # 三级空 → 用二级
+            if not result.at[i, "三级科目"] and result.at[i, "二级科目"]:
+                result.at[i, "三级科目"] = result.at[i, "二级科目"]
+            # 四级空 → 用三级
+            if not result.at[i, "四级科目"] and result.at[i, "三级科目"]:
+                result.at[i, "四级科目"] = result.at[i, "三级科目"]
+        return result
+
     def _compute_counterparts(
         self, df: pd.DataFrame, mapping: ColumnMapping
-    ) -> pd.Series:
-        """计算对方科目：同凭证反向行科目用 / 拼接"""
-        if not mapping.voucher_no or not mapping.account_name:
-            return pd.Series([""] * len(df))
+    ) -> tuple[pd.Series, dict]:
+        """计算对方科目：同凭证反向行科目用 / 拼接
 
-        # 构凭证组 key：日期+凭证类型+凭证编号
+        返回 (counterparts_series, debug_info)
+        debug_info 记录空值原因，便于排查
+        """
+        debug = {"empty_total": 0, "empty_reasons": {}, "voucher_count": 0}
+        if not mapping.voucher_no or not mapping.account_name:
+            return pd.Series([""] * len(df)), debug
+
         key_cols = [mapping.voucher_no]
         if mapping.date:
             key_cols.insert(0, mapping.date)
@@ -473,45 +499,68 @@ class JournalEngine:
             key_cols.insert(0, mapping.voucher_type)
 
         df_temp = df.copy()
-        df_temp["__key__"] = df_temp[key_cols].fillna("").astype(str).agg("|".join, axis=1)
-        df_temp["__debit__"] = pd.to_numeric(
-            df_temp[mapping.debit], errors="coerce"
-        ).fillna(0) if mapping.debit else 0
-        df_temp["__credit__"] = pd.to_numeric(
-            df_temp[mapping.credit], errors="coerce"
-        ).fillna(0) if mapping.credit else 0
+        df_temp["__key__"] = (
+            df_temp[key_cols].fillna("").astype(str).agg("|".join, axis=1)
+        )
+
+        # 金额列：转数值，空值/无法转换的填 0
+        if mapping.debit:
+            df_temp["__debit__"] = (
+                pd.to_numeric(df_temp[mapping.debit], errors="coerce").fillna(0)
+            )
+        else:
+            df_temp["__debit__"] = 0
+        if mapping.credit:
+            df_temp["__credit__"] = (
+                pd.to_numeric(df_temp[mapping.credit], errors="coerce").fillna(0)
+            )
+        else:
+            df_temp["__credit__"] = 0
+
         df_temp["__acct__"] = (
             df_temp[mapping.account_name].fillna("").astype(str).str.strip()
         )
 
         results = [""] * len(df_temp)
 
-        # 按凭证分组
         for key, group in df_temp.groupby("__key__"):
+            debug["voucher_count"] += 1
             debit_accts = sorted(set(
-                row[mapping.account_name] for _, row in group.iterrows()
-                if pd.notna(row.get("__debit__")) and row["__debit__"] > 0
-            )) if mapping.account_name else []
+                row["__acct__"] for _, row in group.iterrows()
+                if row["__debit__"] > 0 and row["__acct__"]
+            ))
             credit_accts = sorted(set(
-                row[mapping.account_name] for _, row in group.iterrows()
-                if pd.notna(row.get("__credit__")) and row["__credit__"] > 0
-            )) if mapping.account_name else []
+                row["__acct__"] for _, row in group.iterrows()
+                if row["__credit__"] > 0 and row["__acct__"]
+            ))
 
             for idx, row in group.iterrows():
-                is_debit = mapping.debit and row["__debit__"] > 0
-                is_credit = mapping.credit and row["__credit__"] > 0
+                is_debit = row["__debit__"] > 0
+                is_credit = row["__credit__"] > 0
+
                 if is_debit and not is_credit:
                     results[idx] = " / ".join(credit_accts)
                 elif is_credit and not is_debit:
                     results[idx] = " / ".join(debit_accts)
+                elif is_debit and is_credit:
+                    # 同行同时有借贷：取对方
+                    results[idx] = " / ".join(credit_accts) or " / ".join(debit_accts)
                 else:
-                    # 两边都有或都没 - 拼接对方
-                    if is_debit:
-                        results[idx] = " / ".join(credit_accts)
-                    elif is_credit:
-                        results[idx] = " / ".join(debit_accts)
+                    # 两边都 0：记录原因
+                    debug["empty_total"] += 1
+                    reason = "借贷均为0"
+                    if not row["__acct__"]:
+                        reason = "科目名称为空且借贷为0"
+                    debug["empty_reasons"][reason] = debug["empty_reasons"].get(reason, 0) + 1
+                    results[idx] = ""
 
-        return pd.Series(results)
+                # 若对方集合为空但本侧有值，记录
+                if (is_debit or is_credit) and not results[idx]:
+                    reason = "同凭证无对方方向行"
+                    debug["empty_reasons"][reason] = debug["empty_reasons"].get(reason, 0) + 1
+                    debug["empty_total"] += 1
+
+        return pd.Series(results), debug
 
     def _insert_columns(
         self,
