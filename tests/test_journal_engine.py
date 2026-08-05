@@ -1,0 +1,209 @@
+"""JournalEngine 单元测试"""
+from __future__ import annotations
+
+import tempfile
+import os
+import pandas as pd
+import pytest
+
+from core.journal_engine import (
+    JournalEngine,
+    ColumnMapping,
+    HierarchyRule,
+)
+
+
+class TestColumnDetection:
+    """列识别测试"""
+
+    @pytest.fixture
+    def engine(self):
+        return JournalEngine()
+
+    def test_detect_chinese_column_names(self, engine):
+        """识别中文列名"""
+        df = pd.DataFrame({
+            "日期": ["2024-01-15", "2024-01-15"],
+            "凭证类型": ["记", "记"],
+            "凭证编号": [1, 1],
+            "借方金额": [1000, 0],
+            "贷方金额": [0, 1000],
+            "科目代码": ["1001", "6601"],
+            "科目名称": ["银行存款", "管理费用"],
+        })
+        m = engine.detect_columns(df)
+        assert m.date == "日期"
+        assert m.voucher_type == "凭证类型"
+        assert m.voucher_no == "凭证编号"
+        assert m.debit == "借方金额"
+        assert m.credit == "贷方金额"
+        assert m.account_code == "科目代码"
+        assert m.account_name == "科目名称"
+
+    def test_detect_english_column_names(self, engine):
+        """识别英文列名"""
+        df = pd.DataFrame({
+            "date": ["2024-01-15"],
+            "voucher_type": ["J"],
+            "voucher_no": ["1"],
+            "debit": [1000],
+            "credit": [0],
+            "account_code": ["1001"],
+            "account_name": ["Cash"],
+        })
+        m = engine.detect_columns(df)
+        assert m.date == "date"
+        assert m.voucher_no == "voucher_no"
+        assert m.debit == "debit"
+
+    def test_detect_content_pattern_for_date(self, engine):
+        """通过内容模式识别日期列（无日期列名）"""
+        df = pd.DataFrame({
+            "col1": ["2024-01-15", "2024-01-16"],
+            "其他": ["a", "b"],
+        })
+        m = engine.detect_columns(df)
+        assert m.date == "col1"
+
+    def test_exclude_abstract_column_from_debit_credit(self, engine):
+        """摘要列不会被误识别为借/贷"""
+        df = pd.DataFrame({
+            "日期": ["2024-01-15"],
+            "摘要": ["支付办公用品费"],
+            "借方": [1000],
+            "贷方": [1000],
+        })
+        m = engine.detect_columns(df)
+        assert m.debit == "借方"
+        assert m.credit == "贷方"
+
+
+class TestHierarchyInference:
+    """层级推断测试"""
+
+    @pytest.fixture
+    def engine(self):
+        return JournalEngine()
+
+    def test_infer_dot_separator(self, engine):
+        """推断点分隔符"""
+        df = pd.DataFrame({"code": ["1001", "1002", "6601", "6601.01", "6601.01.01"]})
+        rule = engine.infer_hierarchy(df, "code")
+        assert rule.separator == "."
+        # 拆 6601.01.01 → ["6601", "01", "01", ""]
+        assert rule.split_code("6601.01.01") == ["6601", "01", "01", ""]
+        assert rule.split_code("1001") == ["1001", "", "", ""]
+
+    def test_infer_dash_separator(self, engine):
+        """推断横线分隔符"""
+        df = pd.DataFrame({"code": ["1001", "6601", "6601-01", "6601-01-01"]})
+        rule = engine.infer_hierarchy(df, "code")
+        assert rule.separator == "-"
+
+    def test_infer_length_based(self, engine):
+        """无分隔符，按长度递进"""
+        df = pd.DataFrame({"code": ["1001", "1002", "100101", "10010101"]})
+        rule = engine.infer_hierarchy(df, "code")
+        assert rule.separator is None
+        # 1001 → 一级 1001
+        assert rule.split_code("1001")[0] == "1001"
+        # 10010101 → 拆出多级
+        result = rule.split_code("10010101")
+        assert len(result) == 4
+
+
+class TestJournalProcessing:
+    """完整处理测试"""
+
+    @pytest.fixture
+    def sample_journal(self):
+        """标准序时帐测试数据"""
+        return pd.DataFrame({
+            "日期": ["2024-01-15", "2024-01-15", "2024-01-15", "2024-02-20", "2024-02-20"],
+            "凭证类型": ["记", "记", "记", "记", "记"],
+            "凭证编号": [1, 1, 1, 5, 5],
+            "借方金额": [1000, 500, 0, 800, 0],
+            "贷方金额": [0, 0, 1500, 0, 800],
+            "科目代码": ["1001", "6601", "6602", "1002", "6601.01"],
+            "科目名称": ["银行存款", "管理费用", "应付工资", "库存现金", "管理费用-办公费"],
+        })
+
+    @pytest.fixture
+    def balance_table(self):
+        return pd.DataFrame({
+            "科目代码": ["1001", "1002", "6601", "6601.01", "6601.01.01", "6602"],
+            "科目名称": ["银行存款", "库存现金", "管理费用", "管理费用-办公费", "管理费用-办公费-打印", "应付工资"],
+        })
+
+    @pytest.fixture
+    def engine(self):
+        return JournalEngine()
+
+    def test_full_process(self, engine, sample_journal, balance_table):
+        """完整处理流程"""
+        df = sample_journal
+        mapping = engine.detect_columns(df)
+        hierarchy = engine.infer_hierarchy(balance_table, "科目代码")
+
+        result = engine.process(df, mapping, hierarchy)
+
+        # 1. 唯一凭证号格式
+        assert "唯一凭证号" in result.columns
+        assert result["唯一凭证号"].iloc[0] == "2024-01-记-0001"
+        assert result["唯一凭证号"].iloc[3] == "2024-02-记-0005"
+
+        # 2. 科目层级
+        assert "一级科目" in result.columns
+        assert "二级科目" in result.columns
+        assert "三级科目" in result.columns
+        assert "四级科目" in result.columns
+
+        # 1001 是一级
+        assert result["一级科目"].iloc[0] == "1001"
+        # 6601.01 应拆出 一级=6601 二级=01
+        row_6601_01 = result[result["科目代码"] == "6601.01"].iloc[0]
+        assert row_6601_01["一级科目"] == "6601"
+        assert row_6601_01["二级科目"] == "01"
+        assert row_6601_01["三级科目"] == ""
+
+        # 3. 对方科目
+        assert "对方科目" in result.columns
+        # 第 1 张凭证 (凭证号 1): 3 行 - 借 1000, 借 500, 贷 1500
+        # 第 1 行（借方 1000）：对方 = 所有贷方 = 应付工资
+        row_1 = result[result["凭证编号"] == 1].iloc[0]
+        assert "应付工资" in row_1["对方科目"]
+        # 第 2 行（借方 500）：同上
+        row_2 = result[result["凭证编号"] == 1].iloc[1]
+        assert "应付工资" in row_2["对方科目"]
+        # 第 3 行（贷方 1500）：对方 = 所有借方 = 银行存款 + 管理费用
+        row_3 = result[result["凭证编号"] == 1].iloc[2]
+        assert "银行存款" in row_3["对方科目"]
+        assert "管理费用" in row_3["对方科目"]
+
+    def test_column_positions(self, engine, sample_journal, balance_table):
+        """新列的位置验证"""
+        df = sample_journal
+        mapping = engine.detect_columns(df)
+        hierarchy = engine.infer_hierarchy(balance_table, "科目代码")
+        result = engine.process(df, mapping, hierarchy)
+
+        cols = list(result.columns)
+        # 唯一凭证号应在 凭证编号 之后
+        assert cols.index("唯一凭证号") == cols.index("凭证编号") + 1
+        # 对方科目应在 贷方金额 之后
+        assert cols.index("对方科目") == cols.index("贷方金额") + 1
+        # 一级-四级应在 科目名称 之后
+        assert cols.index("一级科目") == cols.index("科目名称") + 1
+        assert cols.index("二级科目") == cols.index("一级科目") + 1
+        assert cols.index("三级科目") == cols.index("二级科目") + 1
+        assert cols.index("四级科目") == cols.index("三级科目") + 1
+
+    def test_empty_dataframe(self, engine):
+        """空 DataFrame 处理不崩溃"""
+        df = pd.DataFrame(columns=["日期", "凭证编号", "借方金额", "贷方金额"])
+        mapping = ColumnMapping(date="日期", voucher_no="凭证编号",
+                                 debit="借方金额", credit="贷方金额")
+        rule = HierarchyRule()
+        result = engine.process(df, mapping, rule)
+        assert len(result) == 0
+        assert "唯一凭证号" in result.columns
