@@ -321,10 +321,34 @@ class JournalTool(QWidget):
         if ext == ".csv":
             for enc in ["utf-8", "gbk", "gb18030"]:
                 try:
-                    return pd.read_csv(file_path, encoding=enc, dtype=str)
+                    df = pd.read_csv(file_path, encoding=enc, dtype=str)
+                    break
                 except Exception:
                     continue
-            return pd.read_csv(file_path, dtype=str)
+            else:
+                df = pd.read_csv(file_path, dtype=str)
         elif ext in [".xlsx", ".xls"]:
-            return pd.read_excel(file_path, dtype=str)
-        raise ValueError(f"不支持的文件格式: {ext}")
+            df = pd.read_excel(file_path, dtype=str)
+        else:
+            raise ValueError(f"不支持的文件格式: {ext}")
+
+        # 处理多级表头（合并单元格）：合并为单层字符串
+        if isinstance(df.columns, pd.MultiIndex):
+            df.columns = [
+                " / ".join(str(c) for c in col).strip(" /")
+                for col in df.columns
+            ]
+        # 确保所有列名都是字符串
+        df.columns = [str(c) for c in df.columns]
+        # 去重列名（防止出现重复）
+        seen = {}
+        new_cols = []
+        for c in df.columns:
+            if c in seen:
+                seen[c] += 1
+                new_cols.append(f"{c}_{seen[c]}")
+            else:
+                seen[c] = 0
+                new_cols.append(c)
+        df.columns = new_cols
+        return df
