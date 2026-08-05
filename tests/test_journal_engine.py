@@ -301,6 +301,35 @@ class TestJournalProcessing:
         assert debug["empty_total"] >= 1
         assert any("借贷均为0" in r for r in debug["empty_reasons"])
 
+    def test_counterpart_red_letter_wash(self, engine):
+        """红字冲销：借贷同号同值（负数）时也能匹配对方"""
+        df = pd.DataFrame({
+            "日期": ["2026/1/5", "2026/1/5"],
+            "凭证类型": ["张", "张"],
+            "凭证编号": [1, 1],
+            "借方金额": [-8932038.84, -8932038.84],   # 均为负数
+            "贷方金额": [-8932038.84, -8932038.84],
+            "科目代码": ["1604.09.01.02.11", "2202.02"],
+            "科目名称": ["在建工程_新厂区_...", "应付账款_暂估"],
+        })
+        mapping = ColumnMapping(date="日期", voucher_type="凭证类型",
+                                 voucher_no="凭证编号", debit="借方金额",
+                                 credit="贷方金额", account_code="科目代码",
+                                 account_name="科目名称")
+        hierarchy = HierarchyRule(code_to_name={
+            "1604.09.01.02.11": "在建工程_新厂区",
+            "2202.02": "应付账款",
+        })
+        result = engine.process(df, mapping, hierarchy)
+
+        # 第 1 行：对方 = 第 2 行科目
+        assert "应付账款" in result["对方科目"].iloc[0]
+        # 第 2 行：对方 = 第 1 行科目
+        assert "在建工程" in result["对方科目"].iloc[1]
+        # 验证识别为红字冲销
+        debug = engine.get_last_debug()
+        assert debug["red_letter_count"] == 2
+
 
 class TestHeaderDetection:
     """表头智能检测"""

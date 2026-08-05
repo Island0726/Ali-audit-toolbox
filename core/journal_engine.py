@@ -485,10 +485,15 @@ class JournalEngine:
     ) -> tuple[pd.Series, dict]:
         """计算对方科目：同凭证反向行科目用 / 拼接
 
+        处理 3 种场景：
+        1. 普通分录：借方行的对方=所有贷方科目，贷方行反之
+        2. 红字冲销（借贷两列同号同值）：同行即视为对方
+        3. 单边凭证：对方为空，记录在 debug 中
+
         返回 (counterparts_series, debug_info)
-        debug_info 记录空值原因，便于排查
         """
-        debug = {"empty_total": 0, "empty_reasons": {}, "voucher_count": 0}
+        debug = {"empty_total": 0, "empty_reasons": {}, "voucher_count": 0,
+                  "red_letter_count": 0}
         if not mapping.voucher_no or not mapping.account_name:
             return pd.Series([""] * len(df)), debug
 
@@ -502,8 +507,6 @@ class JournalEngine:
         df_temp["__key__"] = (
             df_temp[key_cols].fillna("").astype(str).agg("|".join, axis=1)
         )
-
-        # 金额列：转数值，空值/无法转换的填 0
         if mapping.debit:
             df_temp["__debit__"] = (
                 pd.to_numeric(df_temp[mapping.debit], errors="coerce").fillna(0)
@@ -516,7 +519,6 @@ class JournalEngine:
             )
         else:
             df_temp["__credit__"] = 0
-
         df_temp["__acct__"] = (
             df_temp[mapping.account_name].fillna("").astype(str).str.strip()
         )
@@ -525,40 +527,53 @@ class JournalEngine:
 
         for key, group in df_temp.groupby("__key__"):
             debug["voucher_count"] += 1
-            debit_accts = sorted(set(
-                row["__acct__"] for _, row in group.iterrows()
-                if row["__debit__"] > 0 and row["__acct__"]
-            ))
-            credit_accts = sorted(set(
-                row["__acct__"] for _, row in group.iterrows()
-                if row["__credit__"] > 0 and row["__acct__"]
-            ))
 
             for idx, row in group.iterrows():
-                is_debit = row["__debit__"] > 0
-                is_credit = row["__credit__"] > 0
+                own_debit = row["__debit__"] != 0
+                own_credit = row["__credit__"] != 0
+                own_ambiguous = own_debit and own_credit  # 红字冲销场景
 
-                if is_debit and not is_credit:
-                    results[idx] = " / ".join(credit_accts)
-                elif is_credit and not is_debit:
-                    results[idx] = " / ".join(debit_accts)
-                elif is_debit and is_credit:
-                    # 同行同时有借贷：取对方
-                    results[idx] = " / ".join(credit_accts) or " / ".join(debit_accts)
-                else:
-                    # 两边都 0：记录原因
-                    debug["empty_total"] += 1
-                    reason = "借贷均为0"
-                    if not row["__acct__"]:
-                        reason = "科目名称为空且借贷为0"
-                    debug["empty_reasons"][reason] = debug["empty_reasons"].get(reason, 0) + 1
-                    results[idx] = ""
+                counterpart_accts: list[str] = []
+                ambiguous_accts: list[str] = []  # 同样双向的对方行
 
-                # 若对方集合为空但本侧有值，记录
-                if (is_debit or is_credit) and not results[idx]:
-                    reason = "同凭证无对方方向行"
-                    debug["empty_reasons"][reason] = debug["empty_reasons"].get(reason, 0) + 1
+                for other_idx, other_row in group.iterrows():
+                    if other_idx == idx:
+                        continue
+                    if not other_row["__acct__"]:
+                        continue
+
+                    other_debit = other_row["__debit__"] != 0
+                    other_credit = other_row["__credit__"] != 0
+                    other_ambiguous = other_debit and other_credit
+
+                    if own_ambiguous:
+                        # 本行双向：所有其他非空科目都算对方
+                        if other_ambiguous:
+                            ambiguous_accts.append(other_row["__acct__"])
+                        else:
+                            counterpart_accts.append(other_row["__acct__"])
+                    elif own_debit and other_credit and not other_debit:
+                        counterpart_accts.append(other_row["__acct__"])
+                    elif own_credit and other_debit and not other_credit:
+                        counterpart_accts.append(other_row["__acct__"])
+                    elif other_ambiguous and not other_debit == other_credit:
+                        # 对方是冲销行、我们也是单向：纳入
+                        counterpart_accts.append(other_row["__acct__"])
+
+                all_accts = sorted(set(counterpart_accts + ambiguous_accts))
+                results[idx] = " / ".join(all_accts)
+
+                if own_ambiguous:
+                    debug["red_letter_count"] += 1
+
+                # 空值诊断
+                if not results[idx]:
                     debug["empty_total"] += 1
+                    if not own_debit and not own_credit:
+                        reason = "借贷均为0"
+                    else:
+                        reason = "同凭证无对方方向行"
+                    debug["empty_reasons"][reason] = debug["empty_reasons"].get(reason, 0) + 1
 
         return pd.Series(results), debug
 
