@@ -71,31 +71,49 @@ class HierarchyRule:
     separator: str | None = None   # 分隔符，如 '.' / '-' / None
     level_lens: list[int] = field(default_factory=list)  # 每级位数，如 [4, 2, 2, 2]
     sample_codes: list[str] = field(default_factory=list)
+    # 代码 → 名称 映射（从科目余额表构建）
+    code_to_name: dict[str, str] = field(default_factory=dict)
 
-    def split_code(self, code: str) -> list[str]:
-        """将代码按规则拆分为各级列表"""
+    def level_codes(self, code: str) -> list[str]:
+        """将代码按规则拆分为各级累积代码（用于查名称表）
+        返回最多 4 级代码，空字符串表示该级不存在。
+        例: "6601.01.01" (sep='.') → ["6601", "6601.01", "6601.01.01", ""]
+        """
         if not code:
             return ["", "", "", ""]
         code = str(code).strip()
         if self.separator:
             parts = code.split(self.separator)
+            cumulative = []
+            for i, _ in enumerate(parts):
+                cumulative.append(self.separator.join(parts[:i + 1]))
         elif self.level_lens:
-            parts = []
+            cumulative = []
             i = 0
             for length in self.level_lens:
                 if i + length <= len(code):
-                    parts.append(code[i:i + length])
+                    cumulative.append(code[:i + length])
                     i += length
                 else:
-                    parts.append("")
+                    cumulative.append("")
+                    break
             if i < len(code):
-                parts.append(code[i:])  # 剩余部分
+                cumulative.append(code)
         else:
-            parts = [code]
-        # 补齐到 4 级
-        while len(parts) < 4:
-            parts.append("")
-        return parts[:4]
+            cumulative = [code]
+        while len(cumulative) < 4:
+            cumulative.append("")
+        return cumulative[:4]
+
+    def split_code(self, code: str) -> list[str]:
+        """旧接口：拆分返回代码本身（保留兼容）"""
+        return self.level_codes(code)
+
+    def resolve_name(self, code: str) -> str:
+        """查代码对应的名称（找不到则返回代码本身）"""
+        if not code:
+            return ""
+        return self.code_to_name.get(code, code)
 
 
 @dataclass
@@ -292,29 +310,46 @@ class JournalEngine:
 
     # ── 层级推断 ──
 
-    def infer_hierarchy(self, balance_df: pd.DataFrame, code_col: str) -> HierarchyRule:
-        """从科目余额表的代码列推断层级拆分规则"""
+    def infer_hierarchy(
+        self,
+        balance_df: pd.DataFrame,
+        code_col: str,
+        name_col: str | None = None,
+    ) -> HierarchyRule:
+        """从科目余额表的代码列推断层级拆分规则
+
+        如果提供 name_col，同时构建 code→name 映射，供后续按代码查名称。
+        """
         codes = [
             str(c).strip() for c in balance_df[code_col].dropna().tolist()
             if str(c).strip()
         ]
+
+        # 构建 code → name 映射（去重）
+        code_to_name: dict[str, str] = {}
+        if name_col and name_col in balance_df.columns:
+            for _, row in balance_df.iterrows():
+                code = str(row[code_col]).strip()
+                name = str(row[name_col]).strip() if pd.notna(row[name_col]) else ""
+                if code and name:
+                    code_to_name[code] = name
+
         if not codes:
-            return HierarchyRule()
+            return HierarchyRule(code_to_name=code_to_name)
 
         # 检测分隔符
         for sep in [".", "-", "/", "_", "\\"]:
             if any(sep in c for c in codes):
-                max_levels = max(c.count(sep) + 1 for c in codes)
                 return HierarchyRule(
                     separator=sep,
                     level_lens=[],
                     sample_codes=sorted(set(codes))[:10],
+                    code_to_name=code_to_name,
                 )
 
         # 无分隔符：尝试按代码长度递进
         lengths = sorted(set(len(c) for c in codes))
         if len(lengths) >= 2:
-            # 假设是按等级递增的代码长度
             level_lens = []
             prev = 0
             for ln in lengths:
@@ -325,12 +360,14 @@ class JournalEngine:
                 separator=None,
                 level_lens=level_lens,
                 sample_codes=sorted(set(codes))[:10],
+                code_to_name=code_to_name,
             )
 
         return HierarchyRule(
             separator=None,
             level_lens=[lengths[0]] if lengths else [],
             sample_codes=sorted(set(codes))[:10],
+            code_to_name=code_to_name,
         )
 
     # ── 处理 ──
@@ -400,7 +437,7 @@ class JournalEngine:
         mapping: ColumnMapping,
         hierarchy: HierarchyRule,
     ) -> pd.DataFrame:
-        """按 hierarchy 规则将科目代码拆分为 4 列"""
+        """按 hierarchy 规则将科目代码拆为 4 级，返回各级名称（查表）"""
         if not mapping.account_code:
             return pd.DataFrame({
                 "一级科目": [""] * len(df),
@@ -410,7 +447,12 @@ class JournalEngine:
             })
 
         codes = df[mapping.account_code].fillna("").astype(str)
-        rows = [hierarchy.split_code(c) for c in codes]
+        rows = []
+        for code in codes:
+            levels = hierarchy.level_codes(code)  # 各级代码
+            # 查代码 → 名称
+            names = [hierarchy.resolve_name(lv) for lv in levels]
+            rows.append(names)
         return pd.DataFrame(
             rows,
             columns=["一级科目", "二级科目", "三级科目", "四级科目"],

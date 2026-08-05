@@ -90,9 +90,9 @@ class TestHierarchyInference:
         df = pd.DataFrame({"code": ["1001", "1002", "6601", "6601.01", "6601.01.01"]})
         rule = engine.infer_hierarchy(df, "code")
         assert rule.separator == "."
-        # 拆 6601.01.01 → ["6601", "01", "01", ""]
-        assert rule.split_code("6601.01.01") == ["6601", "01", "01", ""]
-        assert rule.split_code("1001") == ["1001", "", "", ""]
+        # 拆 6601.01.01 → 累积各级代码
+        assert rule.level_codes("6601.01.01") == ["6601", "6601.01", "6601.01.01", ""]
+        assert rule.level_codes("1001") == ["1001", "", "", ""]
 
     def test_infer_dash_separator(self, engine):
         """推断横线分隔符"""
@@ -106,9 +106,12 @@ class TestHierarchyInference:
         rule = engine.infer_hierarchy(df, "code")
         assert rule.separator is None
         # 1001 → 一级 1001
-        assert rule.split_code("1001")[0] == "1001"
+        assert rule.level_codes("1001")[0] == "1001"
         # 10010101 → 拆出多级
-        result = rule.split_code("10010101")
+        result = rule.level_codes("10010101")
+        assert result[0] == "1001"
+        assert result[1] == "100101"
+        assert result[2] == "10010101"
         assert len(result) == 4
 
 
@@ -143,7 +146,9 @@ class TestJournalProcessing:
         """完整处理流程"""
         df = sample_journal
         mapping = engine.detect_columns(df)
-        hierarchy = engine.infer_hierarchy(balance_table, "科目代码")
+        hierarchy = engine.infer_hierarchy(
+            balance_table, "科目代码", name_col="科目名称",
+        )
 
         result = engine.process(df, mapping, hierarchy)
 
@@ -152,30 +157,26 @@ class TestJournalProcessing:
         assert result["唯一凭证号"].iloc[0] == "2024-01-记-0001"
         assert result["唯一凭证号"].iloc[3] == "2024-02-记-0005"
 
-        # 2. 科目层级
+        # 2. 科目层级（现在应返回科目名称，非代码）
         assert "一级科目" in result.columns
         assert "二级科目" in result.columns
         assert "三级科目" in result.columns
         assert "四级科目" in result.columns
 
-        # 1001 是一级
-        assert result["一级科目"].iloc[0] == "1001"
-        # 6601.01 应拆出 一级=6601 二级=01
+        # 1001 一级 → 名称 "银行存款"
+        assert result["一级科目"].iloc[0] == "银行存款"
+        # 6601.01 → 一级=管理费用，二级=管理费用-办公费
         row_6601_01 = result[result["科目代码"] == "6601.01"].iloc[0]
-        assert row_6601_01["一级科目"] == "6601"
-        assert row_6601_01["二级科目"] == "01"
+        assert row_6601_01["一级科目"] == "管理费用"
+        assert row_6601_01["二级科目"] == "管理费用-办公费"
         assert row_6601_01["三级科目"] == ""
 
         # 3. 对方科目
         assert "对方科目" in result.columns
-        # 第 1 张凭证 (凭证号 1): 3 行 - 借 1000, 借 500, 贷 1500
-        # 第 1 行（借方 1000）：对方 = 所有贷方 = 应付工资
         row_1 = result[result["凭证编号"] == 1].iloc[0]
         assert "应付工资" in row_1["对方科目"]
-        # 第 2 行（借方 500）：同上
         row_2 = result[result["凭证编号"] == 1].iloc[1]
         assert "应付工资" in row_2["对方科目"]
-        # 第 3 行（贷方 1500）：对方 = 所有借方 = 银行存款 + 管理费用
         row_3 = result[result["凭证编号"] == 1].iloc[2]
         assert "银行存款" in row_3["对方科目"]
         assert "管理费用" in row_3["对方科目"]

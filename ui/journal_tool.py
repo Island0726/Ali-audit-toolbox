@@ -201,10 +201,15 @@ class JournalTool(QWidget):
         if not code_col:
             return
 
-        self._hierarchy = self._engine.infer_hierarchy(self._balance_df, code_col)
+        self._hierarchy = self._engine.infer_hierarchy(
+            self._balance_df, code_col,
+            name_col=name_col if name_col != code_col else None,
+        )
         desc = self._describe_hierarchy(self._hierarchy)
         self.label_hierarchy.setText(desc)
-        self.status_message.emit(f"余额表层级: {desc}")
+        # 显示识别的代码/名称映射数量
+        n = len(self._hierarchy.code_to_name)
+        self.status_message.emit(f"余额表层级: {desc}（{n} 条代码-名称映射）")
 
     def _describe_hierarchy(self, rule: HierarchyRule) -> str:
         if rule.separator:
