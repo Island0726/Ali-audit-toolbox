@@ -39,6 +39,21 @@ DATE_PATTERN = re.compile(r"^\d{4}[-/年.]?\d{1,2}[-/月.]?\d{1,2}")
 
 
 @dataclass
+class TableInfo:
+    """表的识别信息"""
+    df: pd.DataFrame
+    header_row: int           # 表头行索引（0-based，从 raw 视角）
+    title_rows: list[str]     # 表头之上的标题行内容（每行合并为单字符串）
+    skip_rows: list[int]      # 需要跳过的行（如空行、合计行等）
+    footer_rows: list[int]    # 表尾行（如合计行）
+
+    def title_summary(self) -> str:
+        if not self.title_rows:
+            return ""
+        return " | ".join(self.title_rows)
+
+
+@dataclass
 class ColumnMapping:
     """列映射结果"""
     date: str = ""
@@ -94,6 +109,146 @@ class ProcessResult:
 
 class JournalEngine:
     """序时帐处理引擎"""
+
+    # ── 智能表头检测 ──
+
+    HEADER_KEYWORDS = [
+        "日期", "凭证", "借", "贷", "科目", "摘要", "金额",
+        "代码", "名称", "余额", "类型", "编号", "类别",
+        "date", "voucher", "debit", "credit", "code", "name", "amount",
+    ]
+
+    FOOTER_KEYWORDS = ["合计", "总计", "小计", "total", "subtotal"]
+
+    def detect_header_and_load(
+        self, file_path: str, max_inspect_rows: int = 15
+    ) -> TableInfo | None:
+        """智能读取表：自动检测表头行位置，跳过标题/空行/合计行
+
+        Args:
+            file_path: 文件路径
+            max_inspect_rows: 最多检查前 N 行
+        Returns:
+            TableInfo 或 None（读取失败）
+        """
+        ext = os.path.splitext(file_path)[1].lower()
+        if ext == ".csv":
+            raw = self._read_csv_raw(file_path)
+        elif ext in [".xlsx", ".xls"]:
+            raw = pd.read_excel(file_path, header=None, dtype=str)
+        else:
+            return None
+
+        if raw.empty or len(raw.columns) < 2:
+            return None
+
+        # 1. 找表头行：哪一行命中关键词最多
+        best_row = 0
+        best_score = -1
+        inspect_range = min(len(raw), max_inspect_rows)
+        for i in range(inspect_range):
+            row = raw.iloc[i]
+            score = self._header_score(row)
+            if score > best_score:
+                best_score = score
+                best_row = i
+
+        # 如果最佳分数太低（没找到任何表头），就用第 0 行
+        if best_score <= 0:
+            best_row = 0
+
+        # 2. 收集标题行（表头之上、含内容的行）
+        title_rows = []
+        for i in range(best_row):
+            row = raw.iloc[i]
+            non_empty = [str(c).strip() for c in row if pd.notna(c) and str(c).strip()]
+            if non_empty:
+                # 合并成单字符串作为标题
+                merged = " | ".join(non_empty)
+                title_rows.append(merged)
+
+        # 3. 检测表尾行（合计行等）
+        skip_rows = []
+        footer_rows = []
+        for i in range(best_row + 1, len(raw)):
+            row = raw.iloc[i]
+            first_cell = str(row.iloc[0]).strip() if pd.notna(row.iloc[0]) else ""
+            if not first_cell:
+                # 空行
+                non_empty_count = sum(
+                    1 for c in row if pd.notna(c) and str(c).strip()
+                )
+                if non_empty_count == 0:
+                    skip_rows.append(i)
+                continue
+            # 合计行
+            if any(kw in first_cell for kw in self.FOOTER_KEYWORDS):
+                footer_rows.append(i)
+                skip_rows.append(i)
+
+        # 4. 用检测到的行作为表头重新读
+        all_skip = set([best_row] + skip_rows)  # best_row 是表头本身
+        new_indices = [i for i in range(best_row + 1, len(raw)) if i not in set(skip_rows)]
+        if new_indices:
+            df = raw.iloc[new_indices].copy()
+        else:
+            df = raw.iloc[best_row + 1:].copy()
+        df.columns = [str(c).strip() if pd.notna(c) else f"列{i+1}"
+                       for i, c in enumerate(raw.iloc[best_row])]
+
+        # 处理重复列名
+        seen = {}
+        new_cols = []
+        for c in df.columns:
+            if c in seen:
+                seen[c] += 1
+                new_cols.append(f"{c}_{seen[c]}")
+            else:
+                seen[c] = 0
+                new_cols.append(c)
+        df.columns = new_cols
+
+        # 重置索引
+        df = df.reset_index(drop=True)
+
+        # 5. 处理多级表头
+        if isinstance(df.columns, pd.MultiIndex):
+            df.columns = [
+                " / ".join(str(c) for c in col).strip(" /")
+                for col in df.columns
+            ]
+
+        return TableInfo(
+            df=df,
+            header_row=best_row,
+            title_rows=title_rows,
+            skip_rows=skip_rows,
+            footer_rows=footer_rows,
+        )
+
+    @staticmethod
+    def _header_score(row: pd.Series) -> int:
+        """一行作为表头的得分：含多少个常见表头关键词"""
+        score = 0
+        for cell in row:
+            if pd.isna(cell):
+                continue
+            cell_str = str(cell).strip()
+            for kw in JournalEngine.HEADER_KEYWORDS:
+                if kw in cell_str:
+                    score += 1
+                    break
+        return score
+
+    @staticmethod
+    def _read_csv_raw(file_path: str) -> pd.DataFrame:
+        """读取 CSV 原始数据（不指定表头）"""
+        for enc in ["utf-8", "gbk", "gb18030"]:
+            try:
+                return pd.read_csv(file_path, header=None, dtype=str, encoding=enc)
+            except Exception:
+                continue
+        return pd.read_csv(file_path, header=None, dtype=str)
 
     # ── 列识别 ──
 

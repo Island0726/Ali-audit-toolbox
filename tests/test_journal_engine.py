@@ -207,3 +207,81 @@ class TestJournalProcessing:
         result = engine.process(df, mapping, rule)
         assert len(result) == 0
         assert "唯一凭证号" in result.columns
+
+
+class TestHeaderDetection:
+    """表头智能检测"""
+
+    @pytest.fixture
+    def engine(self):
+        return JournalEngine()
+
+    def test_title_row_above_header(self, engine, tmp_path):
+        """表头上方有标题行（科目余额表）"""
+        import openpyxl
+        wb = openpyxl.Workbook()
+        ws = wb.active
+        ws["A1"] = "科目余额表"
+        ws["A2"] = "2024 年度"
+        ws["A3"] = ""
+        ws["A4"] = "科目代码"
+        ws["B4"] = "科目名称"
+        ws["C4"] = "期末余额"
+        for i, row in enumerate([
+            ("1001", "银行存款", "50000"),
+            ("1002", "库存现金", "10000"),
+            ("合计", "", "60000"),
+        ]):
+            for j, val in enumerate(row):
+                ws.cell(row=5 + i, column=j + 1, value=val)
+        path = tmp_path / "balance.xlsx"
+        wb.save(path)
+        wb.close()
+
+        info = engine.detect_header_and_load(str(path))
+        assert info is not None
+        assert info.header_row == 3  # 0-based: 第 4 行
+        assert any("科目余额表" in t for t in info.title_rows)
+        assert any("2024" in t for t in info.title_rows)
+        assert 6 in info.skip_rows  # 合计行（0-based 原始位置）
+        assert len(info.df) == 2  # 排除合计行后剩 2 行
+        assert "科目代码" in info.df.columns
+        assert "科目名称" in info.df.columns
+
+    def test_no_title_row(self, engine, tmp_path):
+        """无标题行，表头就在第 1 行"""
+        import openpyxl
+        wb = openpyxl.Workbook()
+        ws = wb.active
+        ws.append(["日期", "凭证编号", "借方金额", "贷方金额", "科目代码", "科目名称"])
+        ws.append(["2024-01-15", 1, 1000, 0, "1001", "银行存款"])
+        path = tmp_path / "simple.xlsx"
+        wb.save(path)
+        wb.close()
+
+        info = engine.detect_header_and_load(str(path))
+        assert info is not None
+        assert info.header_row == 0
+        assert info.title_rows == []
+        assert len(info.df) == 1
+
+    def test_empty_rows_between(self, engine, tmp_path):
+        """表头与数据之间有空行"""
+        import openpyxl
+        wb = openpyxl.Workbook()
+        ws = wb.active
+        ws["A1"] = "报表标题"
+        ws["A2"] = ""
+        ws["A3"] = "日期"
+        ws["B3"] = "金额"
+        ws["A4"] = ""
+        ws["A5"] = "2024-01-15"
+        ws["B5"] = "100"
+        path = tmp_path / "with_empty.xlsx"
+        wb.save(path)
+        wb.close()
+
+        info = engine.detect_header_and_load(str(path))
+        assert info is not None
+        assert info.header_row == 2  # 第 3 行
+        assert info.title_rows == ["报表标题"]

@@ -147,9 +147,23 @@ class JournalTool(QWidget):
             return
 
         try:
-            self._balance_df = self._read_table(file_path)
+            info = self._engine.detect_header_and_load(file_path)
+            if info is None:
+                QMessageBox.critical(self, "错误", "无法识别该文件的表头")
+                return
+            self._balance_df = info.df
+            self._balance_info = info
             self.edit_balance.setText(file_path)
-            self.label_balance.setText(f"已加载 {len(self._balance_df)} 行")
+            title = info.title_summary()
+            if title:
+                title_preview = title[:60] + ("..." if len(title) > 60 else "")
+                self.label_balance.setText(
+                    f"已加载 {len(info.df)} 行 | 表头: 第 {info.header_row + 1} 行 | 标题: {title_preview}"
+                )
+            else:
+                self.label_balance.setText(
+                    f"已加载 {len(info.df)} 行 | 表头: 第 {info.header_row + 1} 行"
+                )
             self.balance_form_widget.setVisible(True)
             self._populate_balance_combos()
             self._on_balance_changed()
@@ -210,9 +224,23 @@ class JournalTool(QWidget):
             return
 
         try:
-            self._journal_df = self._read_table(file_path)
+            info = self._engine.detect_header_and_load(file_path)
+            if info is None:
+                QMessageBox.critical(self, "错误", "无法识别该文件的表头")
+                return
+            self._journal_df = info.df
+            self._journal_info = info
             self.edit_journal.setText(file_path)
-            self.label_journal.setText(f"已加载 {len(self._journal_df)} 行")
+            title = info.title_summary()
+            if title:
+                title_preview = title[:60] + ("..." if len(title) > 60 else "")
+                self.label_journal.setText(
+                    f"已加载 {len(info.df)} 行 | 表头: 第 {info.header_row + 1} 行 | 标题: {title_preview}"
+                )
+            else:
+                self.label_journal.setText(
+                    f"已加载 {len(info.df)} 行 | 表头: 第 {info.header_row + 1} 行"
+                )
             self.journal_form_widget.setVisible(True)
             self._populate_journal_combos()
             self._on_mapping_changed()
