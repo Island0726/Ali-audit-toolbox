@@ -164,12 +164,19 @@ class JournalTool(QWidget):
         self.combo_balance_name.clear()
         self.combo_balance_name.addItems(cols)
 
-        # 自动识别
+        # 自动识别：复用引擎的 COLUMN_KEYWORDS（账户代码/名称匹配）
+        from core.journal_engine import COLUMN_KEYWORDS
+        code_keywords = COLUMN_KEYWORDS["account_code"]
+        name_keywords = COLUMN_KEYWORDS["account_name"]
         for i, col in enumerate(cols):
-            col_str = str(col)
-            if "代码" in col_str or "编码" in col_str or "code" in col_str.lower():
+            col_str = str(col).lower()
+            if not self.combo_balance_code.currentIndex() and any(
+                kw.lower() in col_str for kw in code_keywords
+            ):
                 self.combo_balance_code.setCurrentIndex(i)
-            if "名称" in col_str or "name" in col_str.lower():
+            if not self.combo_balance_name.currentIndex() and any(
+                kw.lower() in col_str for kw in name_keywords
+            ):
                 self.combo_balance_name.setCurrentIndex(i)
 
     def _on_balance_changed(self) -> None:

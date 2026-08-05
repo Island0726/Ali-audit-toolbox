@@ -20,11 +20,18 @@ import pandas as pd
 COLUMN_KEYWORDS: dict[str, list[str]] = {
     "date": ["日期", "凭证日期", "业务日期", "记帐日期", "记账日期", "date"],
     "voucher_type": ["凭证类型", "凭证种类", "类型", "类别", "kind", "type"],
-    "voucher_no": ["凭证号", "凭证编号", "编号", "voucher_no", "voucher_no_", "no"],
+    "voucher_no": ["凭证号", "凭证编号", "编号", "voucher_no", "no"],
     "debit": ["借方", "借方金额", "debit", "dr"],
     "credit": ["贷方", "贷方金额", "credit", "cr"],
-    "account_code": ["科目代码", "科目编码", "account_code", "code"],
-    "account_name": ["科目名称", "account_name"],
+    # 顺序很重要：先匹配更具体的名称，避免「科目」同时匹配代码和名称
+    "account_code": [
+        "科目代码", "科目编码", "账户编码", "总账编码",
+        "account_code", "code", "编码", "代码",
+    ],
+    "account_name": [
+        "科目名称", "账户名称", "总账科目", "会计科目",
+        "account_name", "name",
+    ],
 }
 
 # 内容模式
