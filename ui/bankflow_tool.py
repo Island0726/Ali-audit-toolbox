@@ -250,6 +250,55 @@ class BankflowTool(QWidget):
             if s.strip()
         ]
 
+    def handle_dropped_file(self, path: str) -> None:
+        """拖放：按当前已加载状态加载为序时帐或银行流水"""
+        if os.path.isdir(path):
+            QMessageBox.information(self, "提示", "请拖入 Excel/CSV 文件")
+            return
+        ext = os.path.splitext(path)[1].lower()
+        if ext not in (".xlsx", ".xls", ".csv"):
+            QMessageBox.information(self, "提示", "仅支持 Excel/CSV 文件")
+            return
+        # 序时帐已加载 → 加载为银行流水；否则优先作为序时帐
+        if self._df_gl is not None and self._df_bank is None:
+            self._load_at(path, "bank")
+        else:
+            self._load_at(path, "gl")
+
+    def _load_at(self, path: str, kind: str) -> None:
+        """从给定路径加载文件，复用 _load_file 逻辑但接受显式路径"""
+        from core.bankflow_engine import smart_header_row
+        header_row = smart_header_row(path)
+        try:
+            import pandas as pd
+            if path.lower().endswith(('.xlsx', '.xls')):
+                df = pd.read_excel(path, header=header_row, dtype=str)
+            else:
+                df = pd.read_csv(path, header=header_row, dtype=str, encoding='utf-8', errors='replace')
+            df = df.dropna(how='all').dropna(axis=1, how='all')
+            df.columns = [str(c).strip() for c in df.columns]
+        except Exception as e:
+            QMessageBox.critical(self, "错误", f"读取失败:\n{e}")
+            return
+
+        cols = list(df.columns)
+        if kind == "gl":
+            self._df_gl = df
+            self.gl_path.setText(path)
+            self.gl_label.setText(f"已加载 {len(df)} 行 | 表头: 第 {header_row + 1} 行")
+            for row in self.gl_mappers.values():
+                row.set_columns(cols)
+            self._auto_map_columns(df, "gl")
+            self.status_message.emit(f"已加载序时帐: {os.path.basename(path)}")
+        else:
+            self._df_bank = df
+            self.bank_path.setText(path)
+            self.bank_label.setText(f"已加载 {len(df)} 行 | 表头: 第 {header_row + 1} 行")
+            for row in self.bank_mappers.values():
+                row.set_columns(cols)
+            self._auto_map_columns(df, "bank")
+            self.status_message.emit(f"已加载银行流水: {os.path.basename(path)}")
+
         self._bank_config.file_path = self.bank_path.text()
         self._bank_config.date_col = self.bank_mappers["日期列"].value()
         self._bank_config.income_col = self.bank_mappers["收入金额列"].value()

@@ -1,0 +1,310 @@
+"""主题管理 — 亮色 / 暗色 / 跟随系统
+
+实现思路：
+- 使用 QPalette 设置主要前景/背景
+- 使用 stylesheet 处理需要精细控制的控件（QListWidget、QComboBox 等）
+- 跟随系统：监听 QEvent.ApplicationStateChange 或轮询 QStyleHints.colorScheme()
+"""
+from __future__ import annotations
+
+from enum import Enum
+
+from PySide6.QtCore import Qt, QTimer
+from PySide6.QtGui import QPalette, QColor, QGuiApplication
+from PySide6.QtWidgets import QApplication
+
+
+class ThemeMode(Enum):
+    LIGHT = "light"
+    DARK = "dark"
+    AUTO = "auto"
+
+
+# ── 主题定义 ──
+
+LIGHT_PALETTE = {
+    "Window": "#ffffff",
+    "WindowText": "#1d1d1f",
+    "Base": "#ffffff",
+    "AlternateBase": "#f5f5f7",
+    "Text": "#1d1d1f",
+    "Button": "#f5f5f7",
+    "ButtonText": "#1d1d1f",
+    "Highlight": "#007AFF",
+    "HighlightedText": "#ffffff",
+    "ToolTipBase": "#fff8dc",
+    "ToolTipText": "#1d1d1f",
+    "PlaceholderText": "#999",
+    "Border": "#ddd",
+}
+
+DARK_PALETTE = {
+    "Window": "#1e1e1e",
+    "WindowText": "#e6e6e6",
+    "Base": "#2a2a2a",
+    "AlternateBase": "#333333",
+    "Text": "#e6e6e6",
+    "Button": "#3a3a3a",
+    "ButtonText": "#e6e6e6",
+    "Highlight": "#0a84ff",
+    "HighlightedText": "#ffffff",
+    "ToolTipBase": "#3a3a3a",
+    "ToolTipText": "#e6e6e6",
+    "PlaceholderText": "#888",
+    "Border": "#555",
+}
+
+
+def apply_palette(palette_dict: dict[str, str]) -> None:
+    """根据主题色字典设置应用调色板"""
+    app = QApplication.instance()
+    if not app:
+        return
+    pal = QPalette()
+    color_map = {
+        "Window": QPalette.Window,
+        "WindowText": QPalette.WindowText,
+        "Base": QPalette.Base,
+        "AlternateBase": QPalette.AlternateBase,
+        "Text": QPalette.Text,
+        "Button": QPalette.Button,
+        "ButtonText": QPalette.ButtonText,
+        "Highlight": QPalette.Highlight,
+        "HighlightedText": QPalette.HighlightedText,
+        "ToolTipBase": QPalette.ToolTipBase,
+        "ToolTipText": QPalette.ToolTipText,
+        "PlaceholderText": QPalette.PlaceholderText,
+    }
+    for name, role in color_map.items():
+        if name in palette_dict:
+            pal.setColor(role, QColor(palette_dict[name]))
+    app.setPalette(pal)
+
+
+def get_stylesheet(palette_dict: dict[str, str], combo_dark: bool = False) -> str:
+    """生成全局样式表，匹配当前主题"""
+    bg = palette_dict["Window"]
+    fg = palette_dict["WindowText"]
+    base = palette_dict["Base"]
+    btn = palette_dict["Button"]
+    btn_text = palette_dict["ButtonText"]
+    hl = palette_dict["Highlight"]
+    hl_text = palette_dict["HighlightedText"]
+    border = palette_dict["Border"]
+
+    return f"""
+        QListWidget {{
+            border: 1px solid {border};
+            background: {base};
+            color: {fg};
+        }}
+        QListWidget::item {{
+            padding: 12px 16px;
+            border-radius: 0;
+        }}
+        QListWidget::item:selected {{
+            background-color: {hl};
+            color: {hl_text};
+        }}
+        QListWidget::item:hover:!selected {{
+            background-color: {palette_dict["AlternateBase"]};
+            color: {fg};
+        }}
+
+        QComboBox {{
+            color: {fg};
+            background-color: {base};
+            border: 1px solid {border};
+            border-radius: 4px;
+            padding: 4px 8px;
+        }}
+        QComboBox QAbstractItemView {{
+            color: {fg};
+            background-color: {base};
+            selection-background-color: {hl};
+            selection-color: {hl_text};
+        }}
+        QComboBox::drop-down {{
+            border: none;
+        }}
+
+        QLineEdit, QTextEdit, QPlainTextEdit {{
+            color: {fg};
+            background-color: {base};
+            border: 1px solid {border};
+            border-radius: 4px;
+            padding: 4px;
+            selection-background-color: {hl};
+            selection-color: {hl_text};
+        }}
+
+        QTableWidget, QTableView {{
+            color: {fg};
+            background-color: {base};
+            gridline-color: {border};
+            selection-background-color: {hl};
+            selection-color: {hl_text};
+        }}
+
+        QHeaderView::section {{
+            background-color: {palette_dict["AlternateBase"]};
+            color: {fg};
+            padding: 6px;
+            border: 1px solid {border};
+        }}
+
+        QGroupBox {{
+            color: {fg};
+            border: 1px solid {border};
+            border-radius: 4px;
+            margin-top: 12px;
+            padding-top: 12px;
+        }}
+        QGroupBox::title {{
+            subcontrol-origin: margin;
+            left: 12px;
+            padding: 0 6px;
+        }}
+
+        QPushButton {{
+            color: {btn_text};
+            background-color: {btn};
+            border: 1px solid {border};
+            border-radius: 4px;
+            padding: 6px 16px;
+        }}
+        QPushButton:hover {{
+            background-color: {palette_dict["AlternateBase"]};
+        }}
+        QPushButton:pressed {{
+            background-color: {border};
+        }}
+
+        QLabel {{
+            color: {fg};
+        }}
+
+        QRadioButton, QCheckBox {{
+            color: {fg};
+        }}
+
+        QTabWidget::pane {{
+            border: 1px solid {border};
+            background: {base};
+        }}
+        QTabBar::tab {{
+            background: {palette_dict["AlternateBase"]};
+            color: {fg};
+            padding: 8px 16px;
+            border: 1px solid {border};
+        }}
+        QTabBar::tab:selected {{
+            background: {base};
+            border-bottom: 2px solid {hl};
+        }}
+
+        QProgressBar {{
+            color: {fg};
+            background: {palette_dict["AlternateBase"]};
+            border: 1px solid {border};
+            border-radius: 4px;
+            text-align: center;
+        }}
+        QProgressBar::chunk {{
+            background: {hl};
+            border-radius: 3px;
+        }}
+
+        QStatusBar {{
+            color: {fg};
+            background: {palette_dict["AlternateBase"]};
+            border-top: 1px solid {border};
+        }}
+
+        QSplitter::handle {{
+            background: {border};
+        }}
+    """
+
+
+# ── 主题应用入口 ──
+
+class ThemeManager:
+    """主题管理器 - 单例"""
+
+    def __init__(self):
+        self._mode = ThemeMode.AUTO
+        self._auto_poll_timer: QTimer | None = None
+        self._on_change_callbacks: list = []
+
+    def apply(self, mode: ThemeMode) -> None:
+        """应用指定主题"""
+        self._mode = mode
+
+        if mode == ThemeMode.AUTO:
+            self._start_auto_polling()
+            effective = self._detect_system()
+        else:
+            self._stop_auto_polling()
+            effective = mode
+
+        self._apply_effective(effective)
+
+    def current_mode(self) -> ThemeMode:
+        return self._mode
+
+    def current_effective(self) -> ThemeMode:
+        if self._mode == ThemeMode.AUTO:
+            return self._detect_system()
+        return self._mode
+
+    def on_change(self, callback) -> None:
+        """主题变化回调"""
+        self._on_change_callbacks.append(callback)
+
+    def _detect_system(self) -> ThemeMode:
+        """检测系统主题（macOS / Windows / Linux）"""
+        try:
+            from PySide6.QtGui import QStyleHints
+            scheme = QGuiApplication.styleHints().colorScheme()
+            if scheme == Qt.ColorScheme.Dark:
+                return ThemeMode.DARK
+            return ThemeMode.LIGHT
+        except Exception:
+            return ThemeMode.LIGHT
+
+    def _apply_effective(self, mode: ThemeMode) -> None:
+        palette = LIGHT_PALETTE if mode == ThemeMode.LIGHT else DARK_PALETTE
+        apply_palette(palette)
+        QApplication.instance().setStyleSheet(get_stylesheet(palette))
+
+        # 通知所有回调（让 main_window 更新 sidebar 等）
+        for cb in self._on_change_callbacks:
+            try:
+                cb(mode)
+            except Exception:
+                pass
+
+    def _start_auto_polling(self) -> None:
+        """跟随系统：轮询检测系统主题变化"""
+        if self._auto_poll_timer is None:
+            self._auto_poll_timer = QTimer()
+            self._auto_poll_timer.setInterval(2000)
+            self._auto_poll_timer.timeout.connect(self._check_system_change)
+            self._auto_poll_timer.start()
+        self._last_system = self._detect_system()
+
+    def _stop_auto_polling(self) -> None:
+        if self._auto_poll_timer:
+            self._auto_poll_timer.stop()
+            self._auto_poll_timer = None
+
+    def _check_system_change(self) -> None:
+        current = self._detect_system()
+        if current != self._last_system:
+            self._last_system = current
+            self._apply_effective(current)
+
+
+# 全局单例
+theme_manager = ThemeManager()

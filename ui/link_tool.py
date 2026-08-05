@@ -157,6 +157,14 @@ class LinkTool(QWidget):
         self.edit_folder.setText(path)
         self._scan_files()
 
+    def handle_dropped_file(self, path: str) -> None:
+        """拖放文件夹到 LinkTool"""
+        if os.path.isdir(path):
+            self.set_folder_path(path)
+            return
+        # 如果是 .xlsx/.xlsm 文件，可能想作为目标文件之一（文件夹式处理）
+        QMessageBox.information(self, "提示", "请拖入文件夹（包含 Excel 文件）")
+
     # ── 内部方法 ──
 
     def _on_select_folder(self) -> None:

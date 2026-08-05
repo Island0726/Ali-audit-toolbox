@@ -1,16 +1,31 @@
-"""主窗口 — 侧边栏导航 + 工作区"""
+"""主窗口 — 侧边栏导航 + 工作区 + 主题切换 + 拖放接收"""
 from __future__ import annotations
 
+import os
+
 from PySide6.QtWidgets import (
-    QMainWindow, QWidget, QHBoxLayout, QListWidget,
+    QMainWindow, QWidget, QHBoxLayout, QVBoxLayout, QListWidget,
     QListWidgetItem, QStackedWidget, QStatusBar, QLabel, QFrame,
+    QComboBox, QToolBar, QSizePolicy,
 )
-from PySide6.QtCore import Qt, QSize
+from PySide6.QtCore import Qt, QSize, QEvent
+from PySide6.QtGui import QDragEnterEvent, QDropEvent
+
+from core.theme import ThemeManager, ThemeMode, theme_manager
 
 from ui.rename_tool import RenameTool
 from ui.link_tool import LinkTool
 from ui.journal_tool import JournalTool
 from ui.bankflow_tool import BankflowTool
+
+
+# 各工具支持的拖放文件类型
+TOOL_FILE_FILTERS = {
+    "RenameTool": (".pdf", ".docx", ".txt", ".xlsx", ".jpg", ".png", ""),
+    "LinkTool": (".xlsx", ".xlsm", ".xltx", ".xltm", ""),
+    "JournalTool": (".xlsx", ".xls", ".csv", ""),
+    "BankflowTool": (".xlsx", ".xls", ".csv", ""),
+}
 
 
 class MainWindow(QMainWindow):
@@ -20,6 +35,8 @@ class MainWindow(QMainWindow):
         super().__init__()
         self.setWindowTitle("审计工具箱")
         self.setMinimumSize(900, 600)
+
+        self.setAcceptDrops(True)   # 主窗口接收拖放
 
         self._tools = [
             {"name": "批量修改文件名", "icon": "📝", "widget": RenameTool},
@@ -33,11 +50,24 @@ class MainWindow(QMainWindow):
         self._widget_instances: dict[int, QWidget] = {}
         self._setup_ui()
 
+        # 主题
+        self._theme_toolbar: QToolBar | None = None
+        self._theme_combo: QComboBox | None = None
+        self._setup_theme_toolbar()
+        theme_manager.on_change(self._on_theme_changed)
+        theme_manager.apply(ThemeMode.AUTO)
+
+    # ── UI 构建 ──
+
     def _setup_ui(self) -> None:
         central = QWidget()
         self.setCentralWidget(central)
 
-        layout = QHBoxLayout(central)
+        outer = QVBoxLayout(central)
+        outer.setContentsMargins(0, 0, 0, 0)
+        outer.setSpacing(0)
+
+        layout = QHBoxLayout()
         layout.setContentsMargins(0, 0, 0, 0)
         layout.setSpacing(0)
 
@@ -45,38 +75,14 @@ class MainWindow(QMainWindow):
         sidebar = QFrame()
         sidebar.setObjectName("sidebar")
         sidebar.setFixedWidth(200)
-        sidebar.setStyleSheet("""
-            #sidebar {
-                background-color: #f5f5f7;
-                border-right: 1px solid #ddd;
-            }
-        """)
+        sidebar.setAttribute(Qt.WA_StyledBackground, True)
 
         sidebar_layout = QHBoxLayout(sidebar)
         sidebar_layout.setContentsMargins(0, 0, 0, 0)
 
         self.sidebar_list = QListWidget()
-        self.sidebar_list.setStyleSheet("""
-            QListWidget {
-                border: none;
-                background: transparent;
-                font-size: 14px;
-                padding: 8px 0;
-            }
-            QListWidget::item {
-                padding: 12px 16px;
-                border-radius: 0;
-                color: #1d1d1f;
-            }
-            QListWidget::item:selected {
-                background-color: #007AFF;
-                color: white;
-            }
-            QListWidget::item:hover:!selected {
-                background-color: #e8e8ed;
-                color: #1d1d1f;
-            }
-        """)
+        self.sidebar_list.setObjectName("sidebar_list")
+        self.sidebar_list.setSizePolicy(QSizePolicy.Preferred, QSizePolicy.Expanding)
 
         for i, tool in enumerate(self._tools):
             item = QListWidgetItem(f"  {tool['icon']}  {tool['name']}")
@@ -90,7 +96,7 @@ class MainWindow(QMainWindow):
 
         # 工作区
         self.stack = QStackedWidget()
-        self.stack.setStyleSheet("background-color: #ffffff;")
+        self.stack.setObjectName("workspace")
 
         for i, tool in enumerate(self._tools):
             if tool["widget"] is not None:
@@ -102,10 +108,11 @@ class MainWindow(QMainWindow):
             else:
                 placeholder = QLabel(f"{tool['icon']} {tool['name']}\n\n即将推出...")
                 placeholder.setAlignment(Qt.AlignCenter)
-                placeholder.setStyleSheet("color: #999; font-size: 16px;")
+                placeholder.setObjectName("placeholder")
                 self.stack.addWidget(placeholder)
 
         layout.addWidget(self.stack, 1)
+        outer.addLayout(layout)
 
         # 状态栏
         self.status_bar = QStatusBar()
@@ -113,6 +120,110 @@ class MainWindow(QMainWindow):
         self.status_bar.showMessage("就绪")
 
         self.sidebar_list.setCurrentRow(0)
+
+    def _setup_theme_toolbar(self) -> None:
+        """在标题栏下添加主题切换下拉框"""
+        tb = QToolBar("主题")
+        tb.setMovable(False)
+        tb.setFloatable(False)
+        tb.setIconSize(QSize(16, 16))
+
+        # 添加一个 spacer 让组合框靠右
+        spacer = QWidget()
+        spacer.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Preferred)
+        tb.addWidget(spacer)
+
+        tb.addWidget(QLabel(" 主题: "))
+        self._theme_combo = QComboBox()
+        self._theme_combo.addItem("☀️ 亮色", ThemeMode.LIGHT)
+        self._theme_combo.addItem("🌙 暗色", ThemeMode.DARK)
+        self._theme_combo.addItem("🖥️ 跟随系统", ThemeMode.AUTO)
+        self._theme_combo.setCurrentIndex(2)
+        self._theme_combo.currentIndexChanged.connect(self._on_theme_combo_changed)
+        tb.addWidget(self._theme_combo)
+        self.addToolBar(Qt.TopToolBarArea, tb)
+        self._theme_toolbar = tb
+
+    # ── 主题切换 ──
+
+    def _on_theme_combo_changed(self, _idx: int) -> None:
+        mode = self._theme_combo.currentData()
+        theme_manager.apply(mode)
+        self._apply_sidebar_style(theme_manager.current_effective())
+
+    def _on_theme_changed(self, mode: ThemeMode) -> None:
+        self._apply_sidebar_style(mode)
+
+    def _apply_sidebar_style(self, mode: ThemeMode) -> None:
+        """侧边栏背景色单独控制（不依赖全局 stylesheet）"""
+        if mode == ThemeMode.DARK:
+            self.sidebar_list.parentWidget().setStyleSheet("""
+                QFrame#sidebar {
+                    background-color: #2a2a2a;
+                    border-right: 1px solid #555;
+                }
+                QLabel { color: #e6e6e6; }
+            """)
+            self.stack.setStyleSheet("background-color: #1e1e1e;")
+        else:
+            self.sidebar_list.parentWidget().setStyleSheet("""
+                QFrame#sidebar {
+                    background-color: #f5f5f7;
+                    border-right: 1px solid #ddd;
+                }
+                QLabel { color: #1d1d1f; }
+            """)
+            self.stack.setStyleSheet("background-color: #ffffff;")
+
+    # ── 拖放接收 ──
+
+    def dragEnterEvent(self, event: QDragEnterEvent) -> None:
+        if event.mimeData().hasUrls():
+            for url in event.mimeData().urls():
+                if url.isLocalFile():
+                    event.acceptProposedAction()
+                    return
+        event.ignore()
+
+    def dragMoveEvent(self, event: QDragEnterEvent) -> None:
+        if event.mimeData().hasUrls():
+            event.acceptProposedAction()
+
+    def dropEvent(self, event: QDropEvent) -> None:
+        if not event.mimeData().hasUrls():
+            event.ignore()
+            return
+        for url in event.mimeData().urls():
+            if not url.isLocalFile():
+                continue
+            path = url.toLocalFile()
+            if not path:
+                continue
+            self._dispatch_file_to_active_tool(path)
+            event.acceptProposedAction()
+            return
+        event.ignore()
+
+    def _dispatch_file_to_active_tool(self, path: str) -> None:
+        """把拖入的文件分发给当前激活的工具"""
+        idx = self.sidebar_list.currentRow()
+        w = self._widget_instances.get(idx)
+        if not w:
+            self.status_bar.showMessage("当前工具不支持文件拖放")
+            return
+        # 工具需要有 set_path_from_drop 或 handle_dropped_file 接口
+        if hasattr(w, "handle_dropped_file"):
+            try:
+                w.handle_dropped_file(path)
+                self.status_bar.showMessage(f"已加载文件: {os.path.basename(path) if hasattr(os, 'path') else path}")
+            except Exception as e:
+                self.status_bar.showMessage(f"处理失败: {e}")
+        else:
+            self.status_bar.showMessage(
+                f"当前工具（{self._tools[idx]['name']}）暂不支持拖放加载"
+            )
+
+    # ── 工具切换 ──
 
     def _on_tool_changed(self, index: int) -> None:
         if 0 <= index < self.stack.count():

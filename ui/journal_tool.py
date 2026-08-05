@@ -406,3 +406,69 @@ class JournalTool(QWidget):
                 new_cols.append(c)
         df.columns = new_cols
         return df
+
+    def handle_dropped_file(self, path: str) -> None:
+        """拖放：按当前已加载状态决定加载为余额表/序时帐"""
+        if os.path.isdir(path):
+            QMessageBox.information(self, "提示", "请拖入 Excel/CSV 文件（余额表或序时帐）")
+            return
+        ext = os.path.splitext(path)[1].lower()
+        if ext not in (".xlsx", ".xls", ".csv"):
+            QMessageBox.information(self, "提示", "仅支持 Excel/CSV 文件")
+            return
+        if self._balance_df is not None and self._journal_df is None:
+            self._on_load_journal_at(path)
+        else:
+            self._on_load_balance_at(path)
+
+    def _on_load_balance_at(self, path: str) -> None:
+        try:
+            info = self._engine.detect_header_and_load(path)
+            if info is None:
+                QMessageBox.critical(self, "错误", "无法识别该文件的表头")
+                return
+            self._balance_df = info.df
+            self._balance_info = info
+            self.edit_balance.setText(path)
+            title = info.title_summary()
+            if title:
+                title_preview = title[:60] + ("..." if len(title) > 60 else "")
+                self.label_balance.setText(
+                    f"已加载 {len(info.df)} 行 | 表头: 第 {info.header_row + 1} 行 | 标题: {title_preview}"
+                )
+            else:
+                self.label_balance.setText(
+                    f"已加载 {len(info.df)} 行 | 表头: 第 {info.header_row + 1} 行"
+                )
+            self.balance_form_widget.setVisible(True)
+            self._populate_balance_combos()
+            self._on_balance_changed()
+            self.status_message.emit(f"已加载余额表: {os.path.basename(path)}")
+        except Exception as e:
+            QMessageBox.critical(self, "错误", f"读取余额表失败:\n{e}")
+
+    def _on_load_journal_at(self, path: str) -> None:
+        try:
+            info = self._engine.detect_header_and_load(path)
+            if info is None:
+                QMessageBox.critical(self, "错误", "无法识别该文件的表头")
+                return
+            self._journal_df = info.df
+            self._journal_info = info
+            self.edit_journal.setText(path)
+            title = info.title_summary()
+            if title:
+                title_preview = title[:60] + ("..." if len(title) > 60 else "")
+                self.label_journal.setText(
+                    f"已加载 {len(info.df)} 行 | 表头: 第 {info.header_row + 1} 行 | 标题: {title_preview}"
+                )
+            else:
+                self.label_journal.setText(
+                    f"已加载 {len(info.df)} 行 | 表头: 第 {self._journal_info.header_row + 1} 行"
+                )
+            self.journal_form_widget.setVisible(True)
+            self._populate_journal_combos()
+            self._on_mapping_changed()
+            self.status_message.emit(f"已加载序时帐: {os.path.basename(path)}")
+        except Exception as e:
+            QMessageBox.critical(self, "错误", f"读取序时帐失败:\n{e}")

@@ -227,6 +227,20 @@ class RenameTool(QWidget):
         if file_path:
             self._load_mapping_file(file_path)
 
+    def handle_dropped_file(self, path: str) -> None:
+        """拖放文件:Excel/CSV 视为对照表；文件夹视为目标文件夹"""
+        if os.path.isdir(path):
+            # 文件夹 → 目标文件夹
+            self.edit_folder.setText(path)
+            self._scan_files()
+            return
+        ext = os.path.splitext(path)[1].lower()
+        if ext in (".xlsx", ".csv", ".xls"):
+            # 对照表
+            self._load_mapping_file(path)
+            return
+        QMessageBox.information(self, "提示", "请拖入 Excel/CSV 对照表，或文件夹")
+
     def _load_mapping_file(self, file_path: str) -> None:
         """加载对照表文件并填充下拉框"""
         try:
