@@ -10,6 +10,7 @@ from PySide6.QtCore import Qt, QSize
 from ui.rename_tool import RenameTool
 from ui.link_tool import LinkTool
 from ui.journal_tool import JournalTool
+from ui.bankflow_tool import BankflowTool
 
 
 class MainWindow(QMainWindow):
@@ -25,7 +26,7 @@ class MainWindow(QMainWindow):
             {"name": "序时帐处理", "icon": "📋", "widget": JournalTool},
             {"name": "多表汇总合并", "icon": "📊", "widget": None},
             {"name": "多簿汇总合并", "icon": "📚", "widget": None},
-            {"name": "银行流水核对", "icon": "🏦", "widget": None},
+            {"name": "银行流水核对", "icon": "🏦", "widget": BankflowTool},
             {"name": "外部链接提取替换", "icon": "🔗", "widget": LinkTool},
         ]
 
