@@ -258,27 +258,27 @@ class TestJournalProcessing:
         assert result["四级科目"].iloc[0] == "管理费用-办公费"
 
     def test_counterpart_empty_no_opposite_side(self, engine):
-        """对方空值诊断：同凭证无对方方向行"""
+        """对方空值诊断：单行凭证无任何对方"""
         df = pd.DataFrame({
-            "日期": ["2024-01-15", "2024-01-15"],
-            "凭证类型": ["记", "记"],
-            "凭证编号": [1, 1],
-            "借方金额": [1000, 500],  # 两行都是借方，无贷方
-            "贷方金额": [0, 0],
-            "科目代码": ["1001", "1002"],
-            "科目名称": ["银行存款", "库存现金"],
+            "日期": ["2024-01-15"],
+            "凭证类型": ["记"],
+            "凭证编号": [1],
+            "借方金额": [1000],
+            "贷方金额": [0],   # 单行借方
+            "科目代码": ["1001"],
+            "科目名称": ["银行存款"],
         })
         mapping = ColumnMapping(date="日期", voucher_type="凭证类型",
                                  voucher_no="凭证编号", debit="借方金额",
                                  credit="贷方金额", account_code="科目代码",
                                  account_name="科目名称")
         hierarchy = HierarchyRule(
-            separator=".", code_to_name={"1001": "银行存款", "1002": "库存现金"}
+            separator=".", code_to_name={"1001": "银行存款"}
         )
         engine.process(df, mapping, hierarchy)
         debug = engine.get_last_debug()
-        assert debug["empty_total"] >= 2
-        assert any("无对方方向行" in r for r in debug["empty_reasons"])
+        assert debug["empty_total"] >= 1
+        assert any("无对方行" in r for r in debug["empty_reasons"])
 
     def test_counterpart_empty_zero_amount(self, engine):
         """对方空值诊断：借贷都为 0"""
@@ -329,6 +329,30 @@ class TestJournalProcessing:
         # 验证识别为红字冲销
         debug = engine.get_last_debug()
         assert debug["red_letter_count"] == 2
+
+    def test_counterpart_single_side_pos_neg(self, engine):
+        """单边凭证：所有行都在借方，金额一正一负互冲"""
+        df = pd.DataFrame({
+            "日期": ["2024-03-01", "2024-03-01"],
+            "凭证类型": ["记", "记"],
+            "凭证编号": [2, 2],
+            "借方金额": [1000, -1000],   # 都只在借方，金额一正一负
+            "贷方金额": [0, 0],
+            "科目代码": ["1001", "1122"],
+            "科目名称": ["银行存款", "应收账款"],
+        })
+        mapping = ColumnMapping(date="日期", voucher_type="凭证类型",
+                                 voucher_no="凭证编号", debit="借方金额",
+                                 credit="贷方金额", account_code="科目代码",
+                                 account_name="科目名称")
+        hierarchy = HierarchyRule(code_to_name={
+            "1001": "银行存款", "1122": "应收账款"
+        })
+        result = engine.process(df, mapping, hierarchy)
+
+        # 单边借方凭证：两行互为对方
+        assert "应收账款" in result["对方科目"].iloc[0]
+        assert "银行存款" in result["对方科目"].iloc[1]
 
 
 class TestHeaderDetection:

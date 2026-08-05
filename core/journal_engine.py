@@ -528,39 +528,47 @@ class JournalEngine:
         for key, group in df_temp.groupby("__key__"):
             debug["voucher_count"] += 1
 
+            # 先把同凭证下所有行按方向分组
+            by_side = {"debit": [], "credit": [], "ambiguous": []}
+            for other_idx, other_row in group.iterrows():
+                if not other_row["__acct__"]:
+                    continue
+                d = other_row["__debit__"] != 0
+                c = other_row["__credit__"] != 0
+                if d and c:
+                    by_side["ambiguous"].append(other_row["__acct__"])
+                elif d:
+                    by_side["debit"].append(other_row["__acct__"])
+                elif c:
+                    by_side["credit"].append(other_row["__acct__"])
+
             for idx, row in group.iterrows():
                 own_debit = row["__debit__"] != 0
                 own_credit = row["__credit__"] != 0
-                own_ambiguous = own_debit and own_credit  # 红字冲销场景
+                own_ambiguous = own_debit and own_credit
 
-                counterpart_accts: list[str] = []
-                ambiguous_accts: list[str] = []  # 同样双向的对方行
+                # 排除自己
+                def _exclude_self(accts: list[str]) -> list[str]:
+                    self_acct = row["__acct__"]
+                    return [a for a in accts if a != self_acct]
 
-                for other_idx, other_row in group.iterrows():
-                    if other_idx == idx:
-                        continue
-                    if not other_row["__acct__"]:
-                        continue
+                d_list = _exclude_self(by_side["debit"])
+                c_list = _exclude_self(by_side["credit"])
+                a_list = _exclude_self(by_side["ambiguous"])
 
-                    other_debit = other_row["__debit__"] != 0
-                    other_credit = other_row["__credit__"] != 0
-                    other_ambiguous = other_debit and other_credit
+                if own_ambiguous:
+                    # 红字冲销：所有其他行都是对方
+                    counterpart_accts = d_list + c_list + a_list
+                elif own_debit and not own_credit:
+                    # 借方行：优先贷方行；没有则借方行（单边凭证）
+                    counterpart_accts = c_list or a_list or d_list
+                elif own_credit and not own_debit:
+                    # 贷方行：优先借方行；没有则贷方行（单边凭证）
+                    counterpart_accts = d_list or a_list or c_list
+                else:
+                    counterpart_accts = []
 
-                    if own_ambiguous:
-                        # 本行双向：所有其他非空科目都算对方
-                        if other_ambiguous:
-                            ambiguous_accts.append(other_row["__acct__"])
-                        else:
-                            counterpart_accts.append(other_row["__acct__"])
-                    elif own_debit and other_credit and not other_debit:
-                        counterpart_accts.append(other_row["__acct__"])
-                    elif own_credit and other_debit and not other_credit:
-                        counterpart_accts.append(other_row["__acct__"])
-                    elif other_ambiguous and not other_debit == other_credit:
-                        # 对方是冲销行、我们也是单向：纳入
-                        counterpart_accts.append(other_row["__acct__"])
-
-                all_accts = sorted(set(counterpart_accts + ambiguous_accts))
+                all_accts = sorted(set(counterpart_accts))
                 results[idx] = " / ".join(all_accts)
 
                 if own_ambiguous:
@@ -572,7 +580,7 @@ class JournalEngine:
                     if not own_debit and not own_credit:
                         reason = "借贷均为0"
                     else:
-                        reason = "同凭证无对方方向行"
+                        reason = "同凭证无对方行"
                     debug["empty_reasons"][reason] = debug["empty_reasons"].get(reason, 0) + 1
 
         return pd.Series(results), debug
