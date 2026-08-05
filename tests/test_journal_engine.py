@@ -354,6 +354,40 @@ class TestJournalProcessing:
         assert "应收账款" in result["对方科目"].iloc[0]
         assert "银行存款" in result["对方科目"].iloc[1]
 
+    def test_counterpart_multi_debit_credit_grouped_by_abstract(self, engine):
+        """多借多贷：按摘要分组判断对方科目
+        一张凭证包含两个业务：京东回款 + 天猫回款
+        """
+        df = pd.DataFrame({
+            "日期": ["2024-01-15", "2024-01-15", "2024-01-15", "2024-01-15"],
+            "凭证类型": ["记", "记", "记", "记"],
+            "凭证编号": [1, 1, 1, 1],
+            "借方金额": [1000, 0, 2000, 0],
+            "贷方金额": [0, 1000, 0, 2000],
+            "科目代码": ["1001", "1122.01", "1001", "1122.02"],
+            "科目名称": ["银行存款", "应收账款-京东", "银行存款", "应收账款-天猫"],
+            "摘要": ["京东回款", "京东回款", "天猫回款", "天猫回款"],
+        })
+        mapping = ColumnMapping(date="日期", voucher_type="凭证类型",
+                                 voucher_no="凭证编号", debit="借方金额",
+                                 credit="贷方金额", account_code="科目代码",
+                                 account_name="科目名称", abstract="摘要")
+        hierarchy = HierarchyRule(separator=".", code_to_name={
+            "1001": "银行存款",
+            "1122.01": "应收账款-京东",
+            "1122.02": "应收账款-天猫",
+        })
+        result = engine.process(df, mapping, hierarchy)
+
+        # 第 1 行（借 银行存款，摘要京东）：对方 = 应收账款-京东
+        assert result["对方科目"].iloc[0] == "应收账款-京东"
+        # 第 2 行（贷 应收账款-京东，摘要京东）：对方 = 银行存款
+        assert result["对方科目"].iloc[1] == "银行存款"
+        # 第 3 行（借 银行存款，摘要天猫）：对方 = 应收账款-天猫
+        assert result["对方科目"].iloc[2] == "应收账款-天猫"
+        # 第 4 行（贷 应收账款-天猫，摘要天猫）：对方 = 银行存款
+        assert result["对方科目"].iloc[3] == "银行存款"
+
 
 class TestHeaderDetection:
     """表头智能检测"""

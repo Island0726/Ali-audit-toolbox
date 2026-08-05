@@ -32,6 +32,8 @@ COLUMN_KEYWORDS: dict[str, list[str]] = {
         "科目名称", "账户名称", "总账科目", "会计科目",
         "account_name", "name",
     ],
+    # 摘要：用于补充匹配对方科目
+    "abstract": ["摘要", "说明", "备注", "abstract", "description", "memo"],
 }
 
 # 内容模式
@@ -63,6 +65,7 @@ class ColumnMapping:
     credit: str = ""
     account_code: str = ""
     account_name: str = ""
+    abstract: str = ""    # 摘要列（用于补充匹配对方科目）
 
 
 @dataclass
@@ -528,62 +531,119 @@ class JournalEngine:
         for key, group in df_temp.groupby("__key__"):
             debug["voucher_count"] += 1
 
-            # 先把同凭证下所有行按方向分组
-            by_side = {"debit": [], "credit": [], "ambiguous": []}
-            for other_idx, other_row in group.iterrows():
-                if not other_row["__acct__"]:
-                    continue
-                d = other_row["__debit__"] != 0
-                c = other_row["__credit__"] != 0
-                if d and c:
-                    by_side["ambiguous"].append(other_row["__acct__"])
-                elif d:
-                    by_side["debit"].append(other_row["__acct__"])
-                elif c:
-                    by_side["credit"].append(other_row["__acct__"])
+            # 按摘要划分子组（一个摘要 = 一个业务表达）
+            if mapping.abstract and mapping.abstract in df_temp.columns:
+                df_temp["__abstract__"] = (
+                    df_temp[mapping.abstract].fillna("").astype(str).str.strip()
+                )
+                groups = list(df_temp[df_temp["__key__"] == key].groupby("__abstract__", dropna=False))
+            else:
+                groups = [("", group)]
 
-            for idx, row in group.iterrows():
-                own_debit = row["__debit__"] != 0
-                own_credit = row["__credit__"] != 0
-                own_ambiguous = own_debit and own_credit
+            for abs_key, sub_group in groups:
+                # 1) 在子组内找对方
+                # 2) 子组无对方时，回退到整个凭证的其他子组
 
-                # 排除自己
-                def _exclude_self(accts: list[str]) -> list[str]:
-                    self_acct = row["__acct__"]
-                    return [a for a in accts if a != self_acct]
+                # 预收集整个凭证下的所有行（用于回退）
+                all_rows_in_voucher = []
+                for _, vr in groups:
+                    all_rows_in_voucher.extend(vr.to_dict("records"))
 
-                d_list = _exclude_self(by_side["debit"])
-                c_list = _exclude_self(by_side["credit"])
-                a_list = _exclude_self(by_side["ambiguous"])
+                for idx, row in sub_group.iterrows():
+                    own_debit = row["__debit__"] != 0
+                    own_credit = row["__credit__"] != 0
+                    own_ambiguous = own_debit and own_credit
 
-                if own_ambiguous:
-                    # 红字冲销：所有其他行都是对方
-                    counterpart_accts = d_list + c_list + a_list
-                elif own_debit and not own_credit:
-                    # 借方行：优先贷方行；没有则借方行（单边凭证）
-                    counterpart_accts = c_list or a_list or d_list
-                elif own_credit and not own_debit:
-                    # 贷方行：优先借方行；没有则贷方行（单边凭证）
-                    counterpart_accts = d_list or a_list or c_list
-                else:
-                    counterpart_accts = []
+                    # 第一优先：子组内的对方
+                    sub_counterparts = self._collect_counterparts(
+                        row, sub_group, exclude_self=True
+                    )
 
-                all_accts = sorted(set(counterpart_accts))
-                results[idx] = " / ".join(all_accts)
-
-                if own_ambiguous:
-                    debug["red_letter_count"] += 1
-
-                # 空值诊断
-                if not results[idx]:
-                    debug["empty_total"] += 1
-                    if not own_debit and not own_credit:
-                        reason = "借贷均为0"
+                    if sub_counterparts:
+                        counterpart_accts = sub_counterparts
                     else:
-                        reason = "同凭证无对方行"
-                    debug["empty_reasons"][reason] = debug["empty_reasons"].get(reason, 0) + 1
+                        # 子组内无对方，回退到整个凭证
+                        voucher_df = pd.DataFrame(all_rows_in_voucher)
+                        counterpart_accts = self._collect_counterparts(
+                            row, voucher_df, exclude_self=True,
+                            exclude_keys={row["__key__"] + "||" + abs_key} if abs_key else set(),
+                        )
+
+                    all_accts = sorted(set(counterpart_accts))
+                    results[idx] = " / ".join(all_accts)
+
+                    if own_ambiguous:
+                        debug["red_letter_count"] += 1
+
+                    if not results[idx]:
+                        debug["empty_total"] += 1
+                        if not own_debit and not own_credit:
+                            reason = "借贷均为0"
+                        else:
+                            reason = "同凭证无对方行"
+                        debug["empty_reasons"][reason] = debug["empty_reasons"].get(reason, 0) + 1
 
         return pd.Series(results), debug
+
+    def _collect_counterparts(
+        self,
+        row: pd.Series,
+        group: pd.DataFrame,
+        exclude_self: bool = True,
+        exclude_keys: set[str] | None = None,
+    ) -> list[str]:
+        """在指定行集合内，根据本行方向找对方科目列表
+
+        优先级：
+        1. 反向方向行（借方行找贷方）
+        2. 红字冲销行（借贷双向行）
+        3. 同向方向行（单边凭证，兜底）
+        """
+        own_debit = row["__debit__"] != 0
+        own_credit = row["__credit__"] != 0
+        own_ambiguous = own_debit and own_credit
+
+        if own_ambiguous:
+            return [r["__acct__"] for _, r in self._iter_rows(row, group, exclude_self, exclude_keys)]
+
+        # 第一轮：反向行 + 红字冲销行
+        opposite_accts: list[str] = []
+        for _, other_row in self._iter_rows(row, group, exclude_self, exclude_keys):
+            other_debit = other_row["__debit__"] != 0
+            other_credit = other_row["__credit__"] != 0
+            other_ambiguous = other_debit and other_credit
+            if other_ambiguous:
+                opposite_accts.append(other_row["__acct__"])
+            elif own_debit and not own_credit and other_credit and not other_debit:
+                opposite_accts.append(other_row["__acct__"])
+            elif own_credit and not own_debit and other_debit and not other_credit:
+                opposite_accts.append(other_row["__acct__"])
+
+        if opposite_accts:
+            return opposite_accts
+
+        # 第二轮（兜底）：同向方向行（单边凭证）
+        same_accts: list[str] = []
+        for _, other_row in self._iter_rows(row, group, exclude_self, exclude_keys):
+            other_debit = other_row["__debit__"] != 0
+            other_credit = other_row["__credit__"] != 0
+            if own_debit and not own_credit and other_debit and not other_credit:
+                same_accts.append(other_row["__acct__"])
+            elif own_credit and not own_debit and other_credit and not other_debit:
+                same_accts.append(other_row["__acct__"])
+
+        return same_accts
+
+    def _iter_rows(self, row: pd.Series, group: pd.DataFrame, exclude_self: bool, exclude_keys: set[str] | None):
+        """生成满足条件的行迭代器"""
+        for _, other_row in group.iterrows():
+            if exclude_self and other_row.name == row.name:
+                continue
+            if exclude_keys and other_row.get("__full_key__") in exclude_keys:
+                continue
+            if not other_row["__acct__"]:
+                continue
+            yield _, other_row
 
     def _insert_columns(
         self,
