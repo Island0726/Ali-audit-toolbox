@@ -16,8 +16,9 @@ from PySide6.QtGui import QColor
 
 from core.bankflow_engine import (
     GLConfig, BankConfig, GLProcessor, BankProcessor, ReconciliationEngine,
-    smart_header_row, format_date,
+    format_date,
 )
+from core.utils import smart_header_row
 from core.theme import get_text_color, get_warning_bg_color
 import pandas as pd
 
@@ -268,7 +269,7 @@ class BankflowTool(QWidget):
 
     def _load_at(self, path: str, kind: str) -> None:
         """从给定路径加载文件，复用 _load_file 逻辑但接受显式路径"""
-        from core.bankflow_engine import smart_header_row
+        from core.utils import smart_header_row
         header_row = smart_header_row(path)
         try:
             import pandas as pd

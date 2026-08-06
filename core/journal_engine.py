@@ -152,6 +152,8 @@ class JournalEngine:
         Returns:
             TableInfo 或 None（读取失败）
         """
+        from core.utils import smart_header_row
+        header_row = smart_header_row(file_path, max_inspect_rows)
         ext = os.path.splitext(file_path)[1].lower()
         if ext == ".csv":
             raw = self._read_csv_raw(file_path)

@@ -1,0 +1,404 @@
+"""凭证抽查 — UI 组件"""
+from __future__ import annotations
+
+import os
+import pandas as pd
+from PySide6.QtWidgets import (
+    QWidget, QVBoxLayout, QHBoxLayout, QLabel, QLineEdit, QPushButton,
+    QTableWidget, QTableWidgetItem, QHeaderView, QFileDialog, QMessageBox,
+    QGroupBox, QComboBox, QFormLayout, QRadioButton, QButtonGroup,
+    QSplitter, QTextEdit, QStackedWidget,
+)
+from PySide6.QtCore import Qt, Signal
+
+from core.sample_engine import (
+    build_subject_filter, build_sample_rule, SampleConfig, execute_sampling,
+)
+from core.journal_engine import JournalEngine
+from core.utils import smart_header_row
+from core.theme import get_text_color, get_warning_bg_color
+
+
+class SampleTool(QWidget):
+    """凭证抽查工具"""
+
+    status_message = Signal(str)
+
+    def __init__(self, parent: QWidget | None = None):
+        super().__init__(parent)
+        self._engine = JournalEngine()
+        self._df: pd.DataFrame | None = None
+        self._setup_ui()
+
+    def _setup_ui(self) -> None:
+        layout = QVBoxLayout(self)
+        layout.setContentsMargins(20, 20, 20, 20)
+        layout.setSpacing(12)
+
+        # ── 1️⃣ 上传序时帐 + 列映射 ──
+        file_group = QGroupBox("1️⃣ 上传序时帐")
+        file_layout = QVBoxLayout(file_group)
+
+        file_row = QHBoxLayout()
+        self.file_path = QLineEdit()
+        self.file_path.setReadOnly(True)
+        self.file_path.setPlaceholderText("选择 Excel/CSV 序时帐...")
+        self.btn_file = QPushButton("选择文件")
+        self.btn_file.clicked.connect(self._on_load_file)
+        self.label_file = QLabel("")
+        self.label_file.setStyleSheet("color: gray;")
+        file_row.addWidget(self.file_path, 1)
+        file_row.addWidget(self.btn_file)
+        file_row.addWidget(self.label_file)
+        file_layout.addLayout(file_row)
+
+        self.column_form = QFormLayout()
+        self.mappers: dict[str, QComboBox] = {}
+        for field in ["日期列", "凭证号列", "科目代码列", "科目名称列",
+                       "摘要列", "借方金额列", "贷方金额列"]:
+            combo = QComboBox()
+            combo.addItem("(未选择)")
+            self.mappers[field] = combo
+            self.column_form.addRow(field + ":", combo)
+        file_layout.addLayout(self.column_form)
+
+        layout.addWidget(file_group)
+
+        # ── 2️⃣ 科目过滤 ──
+        subj_group = QGroupBox("2️⃣ 科目过滤")
+        subj_layout = QVBoxLayout(subj_group)
+
+        # 模式选择
+        mode_row = QHBoxLayout()
+        self.subj_mode_group = QButtonGroup()
+        for mode_id, label in [("specific", "指定代码/名称"),
+                                  ("toplevel", "一级科目"),
+                                  ("fuzzy", "模糊匹配")]:
+            rb = QRadioButton(label)
+            self.subj_mode_group.addButton(rb, ["specific", "toplevel", "fuzzy"].index(mode_id))
+            mode_row.addWidget(rb)
+        self.subj_mode_group.button(0).setChecked(True)
+        mode_row.addStretch()
+        subj_layout.addLayout(mode_row)
+
+        # 输入框
+        self.subj_input = QLineEdit()
+        self.subj_input.setPlaceholderText(
+            "示例: 1002, 6601, 银行存款（多个用逗号或空格分隔）"
+        )
+        self.subj_input.textChanged.connect(self._update_subj_preview)
+        subj_layout.addWidget(self.subj_input)
+
+        self.label_subj_preview = QLabel("")
+        self.label_subj_preview.setStyleSheet("color: gray;")
+        subj_layout.addWidget(self.label_subj_preview)
+
+        layout.addWidget(subj_group)
+
+        # ── 3️⃣ 抽样规则 ──
+        rule_group = QGroupBox("3️⃣ 抽样规则")
+        rule_layout = QVBoxLayout(rule_group)
+
+        rule_mode_row = QHBoxLayout()
+        self.rule_mode_group = QButtonGroup()
+        for mode_id, label in [("amount", "按金额"),
+                                  ("date", "按日期"),
+                                  ("ratio", "按比例"),
+                                  ("full", "全量")]:
+            rb = QRadioButton(label)
+            self.rule_mode_group.addButton(rb, ["amount", "date", "ratio", "full"].index(mode_id))
+            rule_mode_row.addWidget(rb)
+        self.rule_mode_group.button(0).setChecked(True)
+        rule_mode_row.addStretch()
+        rule_layout.addLayout(rule_mode_row)
+
+        # 参数面板（用 stacked widget 切换不同规则的参数）
+        self.rule_params_stack = QStackedWidget()
+
+        # 按金额
+        amount_widget = QWidget()
+        amount_layout = QFormLayout(amount_widget)
+        self.amount_big = QLineEdit("50000")
+        self.amount_small = QLineEdit("10")
+        amount_layout.addRow("大额阈值 (≥):", self.amount_big)
+        amount_layout.addRow("小额随机比例 (%):", self.amount_small)
+        self.rule_params_stack.addWidget(amount_widget)
+
+        # 按日期
+        date_widget = QWidget()
+        date_layout = QFormLayout(date_widget)
+        self.date_per_month = QLineEdit("5")
+        date_layout.addRow("每月抽样笔数:", self.date_per_month)
+        self.rule_params_stack.addWidget(date_widget)
+
+        # 按比例
+        ratio_widget = QWidget()
+        ratio_layout = QFormLayout(ratio_widget)
+        self.ratio_pct = QLineEdit("5")
+        self.ratio_min = QLineEdit("1")
+        ratio_layout.addRow("抽样比例 (%):", self.ratio_pct)
+        ratio_layout.addRow("最少笔数:", self.ratio_min)
+        self.rule_params_stack.addWidget(ratio_widget)
+
+        # 全量（无参数）
+        full_widget = QWidget()
+        self.rule_params_stack.addWidget(full_widget)
+
+        self.rule_mode_group.idClicked.connect(self.rule_params_stack.setCurrentIndex)
+        rule_layout.addWidget(self.rule_params_stack)
+        layout.addWidget(rule_group)
+
+        # ── 操作按钮 ──
+        btn_row = QHBoxLayout()
+        self.btn_run = QPushButton("🔍 执行抽样")
+        self.btn_run.setMinimumHeight(36)
+        self.btn_run.clicked.connect(self._on_run)
+        self.btn_run.setStyleSheet("""
+            QPushButton:enabled {
+                background-color: #007AFF; color: white; font-weight: bold;
+                border-radius: 6px;
+            }
+            QPushButton:disabled {
+                background-color: #ccc; color: #888;
+                border-radius: 6px;
+            }
+        """)
+        self.btn_save = QPushButton("💾 保存底稿")
+        self.btn_save.setMinimumHeight(36)
+        self.btn_save.setEnabled(False)
+        self.btn_save.clicked.connect(self._on_save)
+        btn_row.addWidget(self.btn_run)
+        btn_row.addWidget(self.btn_save)
+        btn_row.addStretch()
+        layout.addLayout(btn_row)
+
+        # ── 摘要 ──
+        self.summary_view = QTextEdit()
+        self.summary_view.setReadOnly(True)
+        self.summary_view.setMaximumHeight(80)
+        layout.addWidget(self.summary_view)
+
+        # ── 预览 ──
+        layout.addWidget(QLabel("抽查结果预览（前 50 行）:"))
+        self.preview_table = QTableWidget()
+        self.preview_table.setEditTriggers(QTableWidget.NoEditTriggers)
+        self.preview_table.setAlternatingRowColors(True)
+        self.preview_table.setWordWrap(True)
+        self.preview_table.verticalHeader().setSectionResizeMode(QHeaderView.ResizeToContents)
+        layout.addWidget(self.preview_table, 1)
+
+    # ── 文件加载 ──
+
+    def _on_load_file(self) -> None:
+        path, _ = QFileDialog.getOpenFileName(
+            self, "选择序时帐", "",
+            "Excel/CSV 文件 (*.xlsx *.xls *.csv)"
+        )
+        if not path:
+            return
+        self.load_file(path)
+
+    def load_file(self, path: str) -> None:
+        """加载序时帐文件（供 handle_dropped_file 和主入口用）"""
+        header_row = smart_header_row(path)
+        try:
+            if path.lower().endswith(('.xlsx', '.xls')):
+                df = pd.read_excel(path, header=header_row, dtype=str)
+            else:
+                for enc in ["utf-8", "gbk", "gb18030", "utf-8-sig"]:
+                    try:
+                        df = pd.read_csv(path, header=header_row, dtype=str, encoding=enc)
+                        break
+                    except UnicodeDecodeError:
+                        continue
+                else:
+                    df = pd.read_csv(path, header=header_row, dtype=str)
+            df = df.dropna(how="all").dropna(axis=1, how="all")
+            df.columns = [str(c).strip() for c in df.columns]
+        except Exception as e:
+            QMessageBox.critical(self, "错误", f"读取失败:\n{e}")
+            return
+
+        if df.empty:
+            QMessageBox.warning(self, "提示", "文件为空")
+            return
+
+        self._df = df
+        self.file_path.setText(path)
+        self.label_file.setText(
+            f"已加载 {len(df)} 行 | 表头: 第 {header_row + 1} 行"
+        )
+
+        cols = list(df.columns)
+        for combo in self.mappers.values():
+            combo.clear()
+            combo.addItem("(未选择)")
+            combo.addItems(cols)
+        self._auto_map_columns(df)
+        self._update_subj_preview()
+        self.status_message.emit(f"已加载: {os.path.basename(path)}")
+
+    def handle_dropped_file(self, path: str) -> None:
+        """拖放文件"""
+        if os.path.isdir(path):
+            QMessageBox.information(self, "提示", "请拖入 Excel/CSV 文件")
+            return
+        if not path.lower().endswith(('.xlsx', '.xls', '.csv')):
+            QMessageBox.information(self, "提示", "仅支持 Excel/CSV 文件")
+            return
+        self.load_file(path)
+
+    def _auto_map_columns(self, df: pd.DataFrame) -> None:
+        KEYWORDS = {
+            "日期列": ["日期", "凭证日期", "记账日期"],
+            "凭证号列": ["凭证号", "凭证编号", "编号"],
+            "科目代码列": ["科目代码", "科目编码", "科目编号"],
+            "科目名称列": ["科目名称"],
+            "摘要列": ["摘要", "说明", "备注"],
+            "借方金额列": ["借方", "借方金额"],
+            "贷方金额列": ["贷方", "贷方金额"],
+        }
+        cols = list(df.columns)
+        for field, kws in KEYWORDS.items():
+            combo = self.mappers[field]
+            for col in cols:
+                if any(kw in col for kw in kws):
+                    idx = cols.index(col) + 1
+                    combo.setCurrentIndex(idx)
+                    break
+
+    def _update_subj_preview(self) -> None:
+        if self._df is None:
+            return
+        mode_id = self.subj_mode_group.checkedId()
+        mode_map = {0: "specific", 1: "toplevel", 2: "fuzzy"}
+        mode = mode_map[mode_id]
+        try:
+            f = build_subject_filter(mode, self.subj_input.text())
+            code_col = self.mappers["科目代码列"].currentText()
+            name_col = self.mappers["科目名称列"].currentText()
+            if code_col == "(未选择)" or not code_col:
+                self.label_subj_preview.setText("请先配置科目代码列")
+                return
+            name_col = name_col if name_col != "(未选择)" else code_col
+            mask = f.apply(self._df, code_col, name_col)
+            n = mask.sum()
+            self.label_subj_preview.setText(f"命中 {n} 行（{len(self._df) - n} 行被排除）")
+        except Exception as e:
+            self.label_subj_preview.setText(f"过滤预览出错: {e}")
+
+    # ── 执行抽样 ──
+
+    def _on_run(self) -> None:
+        if self._df is None:
+            QMessageBox.warning(self, "提示", "请先加载序时帐文件")
+            return
+
+        cols = {k: v.currentText() for k, v in self.mappers.items()}
+        if any(c == "(未选择)" for c in cols.values()):
+            QMessageBox.warning(self, "提示", "请完成所有列映射")
+            return
+
+        # 构建科目过滤
+        mode_id = self.subj_mode_group.checkedId()
+        mode_map = {0: "specific", 1: "toplevel", 2: "fuzzy"}
+        mode = mode_map[mode_id]
+        subj_filter = build_subject_filter(mode, self.subj_input.text())
+
+        # 构建抽样规则
+        rule_mode_id = self.rule_mode_group.checkedId()
+        rule_mode_map = {0: "amount", 1: "date", 2: "ratio", 3: "full"}
+        rule_mode = rule_mode_map[rule_mode_id]
+
+        try:
+            if rule_mode == "amount":
+                params = {
+                    "big_threshold": float(self.amount_big.text() or 0),
+                    "small_ratio": float(self.amount_small.text() or 0) / 100.0,
+                }
+            elif rule_mode == "date":
+                params = {"per_month_count": int(self.date_per_month.text() or 0)}
+            elif rule_mode == "ratio":
+                params = {
+                    "percentage": float(self.ratio_pct.text() or 0) / 100.0,
+                    "min_count": int(self.ratio_min.text() or 1),
+                }
+            else:
+                params = {}
+            sample_rule = build_sample_rule(rule_mode, params)
+        except Exception as e:
+            QMessageBox.critical(self, "错误", f"抽样参数错误: {e}")
+            return
+
+        config = SampleConfig(
+            subject_filter=subj_filter,
+            sample_rule=sample_rule,
+            date_col=cols["日期列"],
+            voucher_col=cols["凭证号列"],
+            summary_col=cols["摘要列"],
+            account_code_col=cols["科目代码列"],
+            account_name_col=cols["科目名称列"],
+            debit_col=cols["借方金额列"],
+            credit_col=cols["贷方金额列"],
+            abstract_col=cols["摘要列"],
+        )
+
+        try:
+            result = execute_sampling(self._df, config, self._engine)
+            self._result_df = result
+            self._populate_preview(result)
+            self.btn_save.setEnabled(True)
+
+            summary = (
+                f"科目过滤后: {len(self._df[subj_filter.apply(self._df, cols['科目代码列'], cols['科目名称列'])])} 行\n"
+                f"抽样规则: {rule_mode}\n"
+                f"抽查结果: {len(result)} 行"
+            )
+            self.summary_view.setText(summary)
+            self.status_message.emit(f"抽样完成: {len(result)} 行")
+
+        except Exception as e:
+            QMessageBox.critical(self, "抽样失败", str(e))
+            import traceback
+            traceback.print_exc()
+
+    def _populate_preview(self, df: pd.DataFrame) -> None:
+        df_show = df.head(50)
+        cols = list(df_show.columns)
+        self.preview_table.setColumnCount(len(cols))
+        self.preview_table.setHorizontalHeaderLabels(cols)
+        self.preview_table.setRowCount(len(df_show))
+
+        for r in range(len(df_show)):
+            for c, col in enumerate(cols):
+                val = df_show.iloc[r, c]
+                if pd.isna(val):
+                    text = ""
+                elif col == "金额":
+                    text = f"{float(val):,.2f}"
+                else:
+                    text = str(val)
+                item = QTableWidgetItem(text)
+                item.setForeground(get_text_color())
+                self.preview_table.setItem(r, c, item)
+
+        self.preview_table.resizeColumnsToContents()
+        for c in range(len(cols)):
+            if self.preview_table.columnWidth(c) > 250:
+                self.preview_table.setColumnWidth(c, 250)
+
+    def _on_save(self) -> None:
+        if not hasattr(self, "_result_df") or self._result_df is None:
+            return
+        save_path, _ = QFileDialog.getSaveFileName(
+            self, "保存抽查底稿", "凭证抽查底稿.xlsx",
+            "Excel 文件 (*.xlsx)"
+        )
+        if not save_path:
+            return
+        try:
+            self._result_df.to_excel(save_path, index=False)
+            self.status_message.emit(f"已保存到: {os.path.basename(save_path)}")
+            QMessageBox.information(self, "保存成功", f"已保存 {len(self._result_df)} 行到:\n{save_path}")
+        except Exception as e:
+            QMessageBox.critical(self, "错误", f"保存失败:\n{e}")

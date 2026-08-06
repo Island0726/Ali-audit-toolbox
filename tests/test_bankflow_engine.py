@@ -9,8 +9,9 @@ from datetime import datetime
 
 from core.bankflow_engine import (
     GLConfig, BankConfig, GLProcessor, BankProcessor,
-    ReconciliationEngine, smart_header_row, safe_float, format_date,
+    ReconciliationEngine, safe_float, format_date,
 )
+from core.utils import smart_header_row
 
 
 class TestUtility:

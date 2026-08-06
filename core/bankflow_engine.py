@@ -94,33 +94,7 @@ def read_data_file(file_path: str, **kwargs) -> pd.DataFrame:
     return pd.read_excel(file_path, **kwargs)
 
 
-def smart_header_row(file_path: str, max_check: int = 15) -> int:
-    """智能检测表头行：哪一行命中关键词最多"""
-    HEADER_KEYWORDS = [
-        "日期", "凭证", "借", "贷", "科目", "摘要", "金额",
-        "代码", "名称", "余额", "类型", "编号", "对手", "账户",
-        "date", "voucher", "debit", "credit", "code", "name", "amount",
-    ]
-    try:
-        raw = read_data_file(file_path, header=None, dtype=str)
-    except Exception:
-        return 0
-
-    if raw.empty or len(raw.columns) < 2:
-        return 0
-
-    best_row = 0
-    best_score = -1
-    for i in range(min(len(raw), max_check)):
-        score = sum(
-            1 for c in raw.iloc[i]
-            if pd.notna(c) and any(kw in str(c) for kw in HEADER_KEYWORDS)
-        )
-        if score > best_score:
-            best_score = score
-            best_row = i
-
-    return best_row if best_score > 0 else 0
+# smart_header_row 已迁移到 core/utils.py，供全项目共享
 
 
 # ── 配置 ──

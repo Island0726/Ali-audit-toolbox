@@ -1,0 +1,279 @@
+"""凭证抽样引擎 — 纯逻辑，零 UI 依赖
+
+功能：
+1. 科目过滤（指定代码/名称、一级科目、模糊匹配）
+2. 抽样规则（按金额、按日期、按比例、全量）
+3. 调用 journal_engine 计算对方科目
+4. 输出 6 列抽查底稿
+"""
+from __future__ import annotations
+
+from dataclasses import dataclass
+from typing import Iterable
+import re
+
+import pandas as pd
+
+
+# ── 科目过滤 ──
+
+@dataclass
+class SubjectFilter:
+    """科目过滤器基类"""
+    mode: str = ""   # "specific" | "toplevel" | "fuzzy"
+
+    def apply(self, df: pd.DataFrame, code_col: str, name_col: str) -> pd.Series:
+        """返回布尔 Series，True 表示该行通过过滤"""
+        raise NotImplementedError
+
+    @staticmethod
+    def _normalize(text: str) -> str:
+        return str(text).strip()
+
+    @staticmethod
+    def _split_tokens(text: str) -> list[str]:
+        """按逗号、换行或空白分词"""
+        return [t.strip() for t in re.split(r'[,，\n\r\s]+', str(text)) if t.strip()]
+
+
+class SpecificFilter(SubjectFilter):
+    """指定代码/名称列表：精确匹配（任一 token 命中代码或名称即通过）"""
+    def __init__(self, tokens: list[str]):
+        super().__init__(mode="specific")
+        self.tokens = [t for t in tokens if t]
+
+    def apply(self, df: pd.DataFrame, code_col: str, name_col: str) -> pd.Series:
+        if not self.tokens:
+            return pd.Series([True] * len(df), index=df.index)
+        codes = df[code_col].astype(str).str.strip()
+        names = df[name_col].astype(str).str.strip() if name_col else codes
+        mask = pd.Series([False] * len(df), index=df.index)
+        for tok in self.tokens:
+            mask |= (codes == tok) | (names == tok)
+        return mask
+
+
+class TopLevelFilter(SubjectFilter):
+    """一级科目：智能识别代码前缀/名称前缀"""
+    def __init__(self, prefix: str):
+        super().__init__(mode="toplevel")
+        self.prefix = prefix.strip()
+
+    def apply(self, df: pd.DataFrame, code_col: str, name_col: str) -> pd.Series:
+        if not self.prefix:
+            return pd.Series([True] * len(df), index=df.index)
+        codes = df[code_col].astype(str).str.strip()
+        names = df[name_col].astype(str).str.strip() if name_col else codes
+
+        # 纯数字 → 当作代码前缀（如 1002 匹配 1002, 1002.01, 1002.01.01）
+        if self.prefix.isdigit():
+            return codes.str.startswith(self.prefix)
+        # 否则 → 名称前缀匹配（如 "银行存款" 匹配 "银行存款-工行"）
+        return names.str.startswith(self.prefix)
+
+
+class FuzzyFilter(SubjectFilter):
+    """模糊匹配：关键词在代码或名称任一字段中含子串即匹配"""
+    def __init__(self, keywords: list[str]):
+        super().__init__(mode="fuzzy")
+        self.keywords = [k for k in keywords if k]
+
+    def apply(self, df: pd.DataFrame, code_col: str, name_col: str) -> pd.Series:
+        if not self.keywords:
+            return pd.Series([True] * len(df), index=df.index)
+        codes = df[code_col].astype(str).str.strip()
+        names = df[name_col].astype(str).str.strip() if name_col else codes
+        mask = pd.Series([False] * len(df), index=df.index)
+        for kw in self.keywords:
+            mask |= codes.str.contains(kw, na=False) | names.str.contains(kw, na=False)
+        return mask
+
+
+def build_subject_filter(mode: str, value: str) -> SubjectFilter:
+    """根据 UI 选择构建过滤器"""
+    tokens = SubjectFilter._split_tokens(value)
+    if mode == "specific":
+        return SpecificFilter(tokens)
+    if mode == "toplevel":
+        # 一级科目只取第一个 token
+        return TopLevelFilter(tokens[0] if tokens else "")
+    if mode == "fuzzy":
+        return FuzzyFilter(tokens)
+    return SubjectFilter(mode=mode)
+
+
+# ── 抽样规则 ──
+
+@dataclass
+class SampleRule:
+    """抽样规则基类"""
+    mode: str = ""   # "amount" | "date" | "ratio" | "full"
+
+    def sample(self, df: pd.DataFrame, amount_col: str) -> pd.DataFrame:
+        raise NotImplementedError
+
+
+class AmountRule(SampleRule):
+    """按金额抽样：大额阈值（全部抽）+ 小额比例（随机）"""
+    def __init__(self, big_threshold: float, small_ratio: float):
+        super().__init__(mode="amount")
+        self.big_threshold = float(big_threshold)
+        self.small_ratio = float(small_ratio)  # 0-1
+
+    def sample(self, df: pd.DataFrame, amount_col: str) -> pd.DataFrame:
+        amts = df[amount_col].abs()
+        big_mask = amts >= self.big_threshold
+        big_df = df[big_mask]
+        small_df = df[~big_mask]
+        if self.small_ratio <= 0:
+            return big_df
+        if self.small_ratio >= 1:
+            return df
+        sample_n = max(1, int(round(len(small_df) * self.small_ratio)))
+        sampled_small = small_df.sample(n=min(sample_n, len(small_df)), random_state=42)
+        # 大额在前，小额在后
+        result = pd.concat([big_df, sampled_small], ignore_index=True)
+        return result
+
+
+class DateRule(SampleRule):
+    """按日期抽样：每月均匀抽 N 笔"""
+    def __init__(self, per_month_count: int):
+        super().__init__(mode="date")
+        self.per_month_count = int(per_month_count)
+
+    def sample(self, df: pd.DataFrame, amount_col: str) -> pd.DataFrame:
+        if "_month_" not in df.columns:
+            return df.copy()
+        per_month = int(self.per_month_count)
+        if per_month <= 0:
+            return df.copy()
+        result = []
+        for month, group in df.groupby("_month_"):
+            n = min(per_month, len(group))
+            result.append(group.sample(n=n, random_state=42))
+        return pd.concat(result, ignore_index=True) if result else df.iloc[0:0]
+
+
+class RatioRule(SampleRule):
+    """按比例抽样：整体随机抽 X%"""
+    def __init__(self, percentage: float, min_count: int = 1):
+        super().__init__(mode="ratio")
+        self.percentage = float(percentage)
+        self.min_count = int(min_count)
+
+    def sample(self, df: pd.DataFrame, amount_col: str) -> pd.DataFrame:
+        if self.percentage >= 1:
+            return df.copy()
+        if self.percentage <= 0:
+            return df.iloc[0:0]
+        n = max(self.min_count, int(round(len(df) * self.percentage)))
+        n = min(n, len(df))
+        return df.sample(n=n, random_state=42)
+
+
+class FullRule(SampleRule):
+    """全量（不抽样）"""
+    def __init__(self):
+        super().__init__(mode="full")
+
+    def sample(self, df: pd.DataFrame, amount_col: str) -> pd.DataFrame:
+        return df.copy()
+
+
+def build_sample_rule(mode: str, params: dict) -> SampleRule:
+    """根据 UI 选择构建抽样规则"""
+    if mode == "amount":
+        return AmountRule(
+            big_threshold=params.get("big_threshold", 50000),
+            small_ratio=params.get("small_ratio", 0.1),
+        )
+    if mode == "date":
+        return DateRule(per_month_count=params.get("per_month_count", 5))
+    if mode == "ratio":
+        return RatioRule(
+            percentage=params.get("percentage", 0.05),
+            min_count=params.get("min_count", 1),
+        )
+    if mode == "full":
+        return FullRule()
+    return SampleRule(mode=mode)
+
+
+# ── 主处理流程 ──
+
+@dataclass
+class SampleConfig:
+    """抽样配置"""
+    subject_filter: SubjectFilter
+    sample_rule: SampleRule
+    date_col: str = ""
+    voucher_col: str = ""
+    summary_col: str = ""
+    account_code_col: str = ""
+    account_name_col: str = ""
+    debit_col: str = ""
+    credit_col: str = ""
+    abstract_col: str = ""
+
+
+def execute_sampling(
+    df: pd.DataFrame,
+    config: SampleConfig,
+    counterpart_engine,   # journal_engine.JournalEngine 实例
+) -> pd.DataFrame:
+    """执行完整抽样流程，返回 6 列抽查底稿"""
+    if df.empty:
+        return pd.DataFrame(columns=[
+            "日期", "凭证编号", "业务内容", "明细科目", "对方科目", "金额"
+        ])
+
+    # 1. 添加净额列
+    df = df.copy()
+    if config.debit_col and config.credit_col:
+        debit = pd.to_numeric(df[config.debit_col], errors="coerce").fillna(0)
+        credit = pd.to_numeric(df[config.credit_col], errors="coerce").fillna(0)
+        df["__净额__"] = debit - credit
+    else:
+        df["__净额__"] = 0.0
+
+    # 2. 添加月份列（按日期抽样用）
+    if config.date_col:
+        df["_month_"] = pd.to_datetime(df[config.date_col], errors="coerce").dt.to_period("M")
+
+    # 3. 科目过滤
+    mask = config.subject_filter.apply(
+        df, config.account_code_col, config.account_name_col
+    )
+    filtered = df[mask].copy()
+
+    # 4. 抽样
+    sampled = config.sample_rule.sample(filtered, "__净额__")
+
+    # 5. 计算对方科目（复用 journal_engine 逻辑）
+    from core.journal_engine import ColumnMapping
+    mapping = ColumnMapping(
+        date=config.date_col,
+        voucher_type="",
+        voucher_no=config.voucher_col,
+        debit=config.debit_col,
+        credit=config.credit_col,
+        account_code=config.account_code_col,
+        account_name=config.account_name_col,
+        abstract=config.abstract_col,
+    )
+
+    counterpart_series, _ = counterpart_engine._compute_counterparts(sampled, mapping)
+    cp = counterpart_series
+
+    # 6. 构建 6 列输出
+    result = pd.DataFrame({
+        "日期": sampled[config.date_col].astype(str) if config.date_col else "",
+        "凭证编号": sampled[config.voucher_col].astype(str) if config.voucher_col else "",
+        "业务内容": sampled[config.abstract_col].astype(str) if config.abstract_col else "",
+        "明细科目": sampled[config.account_name_col].astype(str) if config.account_name_col else "",
+        "对方科目": cp.values,
+        "金额": sampled["__净额__"],
+    })
+
+    return result.reset_index(drop=True)
