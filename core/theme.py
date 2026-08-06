@@ -308,3 +308,24 @@ class ThemeManager:
 
 # 全局单例
 theme_manager = ThemeManager()
+
+
+def get_text_color() -> QColor:
+    """返回当前主题下的主文字颜色（亮→深色，暗→浅色）"""
+    if theme_manager.current_effective() == ThemeMode.DARK:
+        return QColor("#e6e6e6")
+    return QColor("#1d1d1f")
+
+
+def get_subtle_color() -> QColor:
+    """次要文字颜色（亮→灰色，暗→浅灰）"""
+    if theme_manager.current_effective() == ThemeMode.DARK:
+        return QColor("#999999")
+    return QColor("#666666")
+
+
+def get_warning_bg_color() -> QColor:
+    """警告背景色（如未匹配行）"""
+    if theme_manager.current_effective() == ThemeMode.DARK:
+        return QColor("#5a3a1e")  # 深棕
+    return QColor("#fff5e6")  # 浅橙

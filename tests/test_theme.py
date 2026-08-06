@@ -68,3 +68,22 @@ class TestThemeManager:
     def test_detect_system_returns_valid_mode(self, qapp):
         mode = theme_manager._detect_system()
         assert mode in (ThemeMode.LIGHT, ThemeMode.DARK)
+
+    def test_text_color_adapts_to_theme(self, qapp):
+        from core.theme import get_text_color
+        from PySide6.QtGui import QColor
+        theme_manager.apply(ThemeMode.LIGHT)
+        light = get_text_color()
+        theme_manager.apply(ThemeMode.DARK)
+        dark = get_text_color()
+        assert light != dark
+        # 亮色应该偏暗，暗色应该偏亮
+        assert light.lightness() < dark.lightness()
+
+    def test_warning_bg_adapts(self, qapp):
+        from core.theme import get_warning_bg_color
+        theme_manager.apply(ThemeMode.LIGHT)
+        light = get_warning_bg_color()
+        theme_manager.apply(ThemeMode.DARK)
+        dark = get_warning_bg_color()
+        assert light != dark

@@ -18,6 +18,7 @@ from core.bankflow_engine import (
     GLConfig, BankConfig, GLProcessor, BankProcessor, ReconciliationEngine,
     smart_header_row, format_date,
 )
+from core.theme import get_text_color, get_warning_bg_color
 import pandas as pd
 
 
@@ -381,11 +382,11 @@ class BankflowTool(QWidget):
             for c, col in enumerate(cols):
                 val = str(df_show.iloc[r, c]) if pd.notna(df_show.iloc[r, c]) else ""
                 item = QTableWidgetItem(val)
-                item.setForeground(QColor(29, 29, 31))
+                item.setForeground(get_text_color())
                 # 已匹配行 vs 未匹配行用不同颜色
                 status = str(df_show.iloc[r].get("核对状态", ""))
                 if "未匹配" in status:
-                    item.setBackground(QColor(255, 245, 230))
+                    item.setBackground(get_warning_bg_color())
                 self.detail_table.setItem(r, c, item)
 
         self.detail_table.resizeColumnsToContents()

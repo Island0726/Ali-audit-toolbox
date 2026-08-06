@@ -12,6 +12,7 @@ from PySide6.QtCore import Qt, Signal
 from PySide6.QtGui import QColor
 
 from core.link_engine import LinkEngine, LinkInfo
+from core.theme import get_text_color
 
 
 class RadioGroup(QWidget):
@@ -226,7 +227,7 @@ class LinkTool(QWidget):
         for row, (link, info) in enumerate(self._links.items()):
             # 原链接 — 显式设置文字颜色 + 允许换行
             item = QTableWidgetItem(link)
-            item.setForeground(QColor(29, 29, 31))
+            item.setForeground(get_text_color())
             item.setToolTip(link)  # hover 查看完整路径
             self.link_table.setItem(row, 0, item)
 

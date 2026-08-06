@@ -17,6 +17,7 @@ from core.journal_engine import (
     ColumnMapping,
     HierarchyRule,
 )
+from core.theme import get_text_color, get_warning_bg_color
 
 
 class JournalTool(QWidget):
@@ -338,7 +339,7 @@ class JournalTool(QWidget):
             for c, col in enumerate(cols):
                 val = str(preview.iloc[r, c]) if pd.notna(preview.iloc[r, c]) else ""
                 item = QTableWidgetItem(val)
-                item.setForeground(QColor(29, 29, 31))
+                item.setForeground(get_text_color())
                 self.preview_table.setItem(r, c, item)
 
         # 自动列宽
