@@ -9,7 +9,7 @@ from PySide6.QtWidgets import (
     QGroupBox, QComboBox, QFormLayout, QRadioButton, QButtonGroup,
     QTextEdit, QStackedWidget, QGridLayout,
 )
-from PySide6.QtCore import Qt, Signal, QTimer
+from PySide6.QtCore import Qt, Signal, QTimer, QSettings
 
 from core.sample_engine import (
     build_subject_filter, build_sample_rule, SampleConfig, execute_sampling,
@@ -30,7 +30,9 @@ class SampleTool(QWidget):
         super().__init__(parent)
         self._engine = JournalEngine()
         self._df: pd.DataFrame | None = None
+        self._settings = QSettings("AuditToolbox", "SampleTool")
         self._setup_ui()
+        self._load_db_config()
 
     def _setup_ui(self) -> None:
         layout = QVBoxLayout(self)
@@ -291,6 +293,27 @@ class SampleTool(QWidget):
         """切换数据源：文件/数据库"""
         self.src_stack.setCurrentIndex(idx)
 
+    def _load_db_config(self) -> None:
+        """从 QSettings 恢复上次的数据库连接信息"""
+        s = self._settings
+        self.db_host.setText(s.value("db_host", "127.0.0.1"))
+        self.db_port.setText(s.value("db_port", "3306"))
+        self.db_user.setText(s.value("db_user", "root"))
+        self.db_database.setText(s.value("db_database", ""))
+        self.db_where.setText(s.value("db_where", ""))
+        # 密码不持久化（安全考虑），如需可取消下行注释
+        # self.db_password.setText(s.value("db_password", ""))
+
+    def _save_db_config(self) -> None:
+        """保存当前数据库连接信息到 QSettings"""
+        s = self._settings
+        s.setValue("db_host", self.db_host.text().strip())
+        s.setValue("db_port", self.db_port.text().strip())
+        s.setValue("db_user", self.db_user.text().strip())
+        s.setValue("db_database", self.db_database.text().strip())
+        s.setValue("db_where", self.db_where.text().strip())
+        s.setValue("db_table", self.db_table.currentText())
+
     def _on_db_test(self) -> None:
         """测试数据库连接"""
         cfg = DBConfig(
@@ -302,10 +325,15 @@ class SampleTool(QWidget):
         )
         self._db_conn = DBConnector(cfg)
         if self._db_conn.test():
+            self._save_db_config()  # 连接成功 → 保存配置
             self.label_db_status.setText("✅ 连接成功！正在加载表列表...")
             tables = self._db_conn.list_tables()
             self.db_table.clear()
             self.db_table.addItems(tables)
+            # 恢复上次选择的表
+            last_table = self._settings.value("db_table", "")
+            if last_table and last_table in tables:
+                self.db_table.setCurrentText(last_table)
             self.db_table.setEnabled(True)
             self.btn_db_load.setEnabled(True)
             self.label_db_status.setText(f"✅ 连接成功，{len(tables)} 张表可用")
