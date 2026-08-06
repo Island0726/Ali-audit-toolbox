@@ -9,7 +9,6 @@ from PySide6.QtWidgets import (
     QGroupBox, QButtonGroup, QRadioButton,
 )
 from PySide6.QtCore import Qt, Signal
-from PySide6.QtGui import QColor
 
 from core.link_engine import LinkEngine, LinkInfo
 from core.theme import get_text_color

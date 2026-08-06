@@ -17,7 +17,7 @@ from core.sample_engine import (
 from core.journal_engine import JournalEngine
 from core.utils import smart_header_row, find_best_sheet
 from core.sheet_selector import SheetSelector
-from core.theme import get_text_color, get_warning_bg_color
+from core.theme import get_text_color
 from core.db_connector import DBConfig, DBConnector
 
 
@@ -187,10 +187,10 @@ class SampleTool(QWidget):
                                   ("date", "按日期"),
                                   ("ratio", "按比例"),
                                   ("max_count", "最大N笔"),
-                                  ("min_ratio", "最小N+比例"),
+                                  ("min_count", "最小N笔"),
                                   ("full", "全量")]:
             rb = QRadioButton(label)
-            self.rule_mode_group.addButton(rb, ["amount", "date", "ratio", "max_count", "min_ratio", "full"].index(mode_id))
+            self.rule_mode_group.addButton(rb, ["amount", "date", "ratio", "max_count", "min_count", "full"].index(mode_id))
             rule_mode_row.addWidget(rb)
         self.rule_mode_group.button(0).setChecked(True)
         rule_mode_row.addStretch()
@@ -231,14 +231,12 @@ class SampleTool(QWidget):
         max_count_layout.addRow("最多笔数:", self.max_count_n)
         self.rule_params_stack.addWidget(max_count_widget)
 
-        # 最小N+比例 (idx 4)
-        min_ratio_widget = QWidget()
-        min_ratio_layout = QFormLayout(min_ratio_widget)
-        self.min_ratio_n = QLineEdit("10")
-        self.min_ratio_pct = QLineEdit("5")
-        min_ratio_layout.addRow("最少笔数:", self.min_ratio_n)
-        min_ratio_layout.addRow("额外比例 (%):", self.min_ratio_pct)
-        self.rule_params_stack.addWidget(min_ratio_widget)
+        # 最小N笔 (idx 4)
+        min_count_widget = QWidget()
+        min_count_layout = QFormLayout(min_count_widget)
+        self.min_count_n = QLineEdit("30")
+        min_count_layout.addRow("最少笔数:", self.min_count_n)
+        self.rule_params_stack.addWidget(min_count_widget)
 
         # 全量 (idx 5)
         full_widget = QWidget()
@@ -491,7 +489,7 @@ class SampleTool(QWidget):
         # 构建抽样规则
         rule_mode_id = self.rule_mode_group.checkedId()
         rule_mode_map = {0: "amount", 1: "date", 2: "ratio",
-                          3: "max_count", 4: "min_ratio", 5: "full"}
+                          3: "max_count", 4: "min_count", 5: "full"}
         rule_mode = rule_mode_map[rule_mode_id]
 
         try:
@@ -509,11 +507,8 @@ class SampleTool(QWidget):
                 }
             elif rule_mode == "max_count":
                 params = {"max_count": int(self.max_count_n.text() or 100)}
-            elif rule_mode == "min_ratio":
-                params = {
-                    "min_count": int(self.min_ratio_n.text() or 10),
-                    "ratio": float(self.min_ratio_pct.text() or 0) / 100.0,
-                }
+            elif rule_mode == "min_count":
+                params = {"min_count": int(self.min_count_n.text() or 30)}
             else:
                 params = {}
             sample_rule = build_sample_rule(rule_mode, params)

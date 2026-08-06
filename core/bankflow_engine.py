@@ -7,12 +7,9 @@ from __future__ import annotations
 
 import os
 import re
-import math
-import json
 import itertools
 from dataclasses import dataclass, field
 from datetime import datetime
-from collections import Counter
 
 import pandas as pd
 import numpy as np
@@ -94,7 +91,6 @@ def read_data_file(file_path: str, **kwargs) -> pd.DataFrame:
     return pd.read_excel(file_path, **kwargs)
 
 
-# smart_header_row 已迁移到 core/utils.py，供全项目共享
 
 
 # ── 配置 ──

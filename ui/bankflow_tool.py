@@ -12,7 +12,6 @@ from PySide6.QtWidgets import (
     QTextEdit, QListWidget, QListWidgetItem,
 )
 from PySide6.QtCore import Qt, Signal
-from PySide6.QtGui import QColor
 
 from core.bankflow_engine import (
     GLConfig, BankConfig, GLProcessor, BankProcessor, ReconciliationEngine,

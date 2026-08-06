@@ -9,7 +9,6 @@
 from __future__ import annotations
 
 from dataclasses import dataclass
-from typing import Iterable
 import re
 
 import pandas as pd
@@ -187,30 +186,6 @@ class MaxCountRule(SampleRule):
         return df_sorted.head(n).copy()
 
 
-class MinRatioRule(SampleRule):
-    """最小 N 笔 + 比例：按金额降序取前 N 笔必选，剩余按比例随机补抽"""
-    def __init__(self, min_count: int, ratio: float):
-        super().__init__(mode="min_ratio")
-        self.min_count = int(min_count)
-        self.ratio = float(ratio)
-
-    def sample(self, df: pd.DataFrame, amount_col: str) -> pd.DataFrame:
-        if self.ratio >= 1:
-            return df.copy()
-        if self.min_count >= len(df):
-            return df.copy()
-        # 按金额降序，前 N 必选
-        df_sorted = df.sort_values(amount_col, key=abs, ascending=False)
-        mandatory = df_sorted.head(self.min_count).copy()
-        remaining = df_sorted.iloc[self.min_count:]
-        if remaining.empty:
-            return mandatory
-        # 剩余按比例随机补抽
-        n_extra = int(round(len(remaining) * self.ratio))
-        extra = remaining.sample(n=min(n_extra, len(remaining)), random_state=42)
-        return pd.concat([mandatory, extra], ignore_index=True)
-
-
 class FullRule(SampleRule):
     """全量（不抽样）"""
     def __init__(self):
@@ -218,6 +193,10 @@ class FullRule(SampleRule):
 
     def sample(self, df: pd.DataFrame, amount_col: str) -> pd.DataFrame:
         return df.copy()
+
+
+# 最小N笔 = 同最大N笔（按金额降序取前N），语义不同但实现相同
+MinCountRule = MaxCountRule
 
 
 def build_sample_rule(mode: str, params: dict) -> SampleRule:
@@ -236,11 +215,8 @@ def build_sample_rule(mode: str, params: dict) -> SampleRule:
         )
     if mode == "max_count":
         return MaxCountRule(max_count=params.get("max_count", 100))
-    if mode == "min_ratio":
-        return MinRatioRule(
-            min_count=params.get("min_count", 10),
-            ratio=params.get("ratio", 0.05),
-        )
+    if mode == "min_count":
+        return MaxCountRule(max_count=params.get("min_count", 30))
     if mode == "full":
         return FullRule()
     return SampleRule(mode=mode)

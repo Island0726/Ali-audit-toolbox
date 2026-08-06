@@ -2,7 +2,6 @@
 from __future__ import annotations
 
 import os
-import csv
 from PySide6.QtWidgets import (
     QWidget, QVBoxLayout, QHBoxLayout, QLabel, QLineEdit,
     QPushButton, QTabWidget, QTableWidget, QTableWidgetItem,
