@@ -9,7 +9,7 @@ from PySide6.QtWidgets import (
     QGroupBox, QComboBox, QFormLayout, QRadioButton, QButtonGroup,
     QTextEdit, QStackedWidget, QGridLayout,
 )
-from PySide6.QtCore import Qt, Signal
+from PySide6.QtCore import Qt, Signal, QTimer
 
 from core.sample_engine import (
     build_subject_filter, build_sample_rule, SampleConfig, execute_sampling,
@@ -162,8 +162,14 @@ class SampleTool(QWidget):
         self.subj_input.setPlaceholderText(
             "示例: 1002, 6601, 银行存款（多个用逗号或空格分隔）"
         )
-        self.subj_input.textChanged.connect(self._update_subj_preview)
+        self.subj_input.textChanged.connect(self._on_subj_input_changed)
         subj_layout.addWidget(self.subj_input)
+
+        # 防抖计时器（300ms 后触发过滤预览）
+        self._subj_debounce = QTimer()
+        self._subj_debounce.setSingleShot(True)
+        self._subj_debounce.setInterval(300)
+        self._subj_debounce.timeout.connect(self._update_subj_preview)
 
         self.label_subj_preview = QLabel("")
         self.label_subj_preview.setStyleSheet("color: gray;")
@@ -180,9 +186,11 @@ class SampleTool(QWidget):
         for mode_id, label in [("amount", "按金额"),
                                   ("date", "按日期"),
                                   ("ratio", "按比例"),
+                                  ("max_count", "最大N笔"),
+                                  ("min_ratio", "最小N+比例"),
                                   ("full", "全量")]:
             rb = QRadioButton(label)
-            self.rule_mode_group.addButton(rb, ["amount", "date", "ratio", "full"].index(mode_id))
+            self.rule_mode_group.addButton(rb, ["amount", "date", "ratio", "max_count", "min_ratio", "full"].index(mode_id))
             rule_mode_row.addWidget(rb)
         self.rule_mode_group.button(0).setChecked(True)
         rule_mode_row.addStretch()
@@ -191,7 +199,7 @@ class SampleTool(QWidget):
         # 参数面板（用 stacked widget 切换不同规则的参数）
         self.rule_params_stack = QStackedWidget()
 
-        # 按金额
+        # 按金额 (idx 0)
         amount_widget = QWidget()
         amount_layout = QFormLayout(amount_widget)
         self.amount_big = QLineEdit("50000")
@@ -200,14 +208,14 @@ class SampleTool(QWidget):
         amount_layout.addRow("小额随机比例 (%):", self.amount_small)
         self.rule_params_stack.addWidget(amount_widget)
 
-        # 按日期
+        # 按日期 (idx 1)
         date_widget = QWidget()
         date_layout = QFormLayout(date_widget)
         self.date_per_month = QLineEdit("5")
         date_layout.addRow("每月抽样笔数:", self.date_per_month)
         self.rule_params_stack.addWidget(date_widget)
 
-        # 按比例
+        # 按比例 (idx 2)
         ratio_widget = QWidget()
         ratio_layout = QFormLayout(ratio_widget)
         self.ratio_pct = QLineEdit("5")
@@ -216,7 +224,23 @@ class SampleTool(QWidget):
         ratio_layout.addRow("最少笔数:", self.ratio_min)
         self.rule_params_stack.addWidget(ratio_widget)
 
-        # 全量（无参数）
+        # 最大N笔 (idx 3)
+        max_count_widget = QWidget()
+        max_count_layout = QFormLayout(max_count_widget)
+        self.max_count_n = QLineEdit("100")
+        max_count_layout.addRow("最多笔数:", self.max_count_n)
+        self.rule_params_stack.addWidget(max_count_widget)
+
+        # 最小N+比例 (idx 4)
+        min_ratio_widget = QWidget()
+        min_ratio_layout = QFormLayout(min_ratio_widget)
+        self.min_ratio_n = QLineEdit("10")
+        self.min_ratio_pct = QLineEdit("5")
+        min_ratio_layout.addRow("最少笔数:", self.min_ratio_n)
+        min_ratio_layout.addRow("额外比例 (%):", self.min_ratio_pct)
+        self.rule_params_stack.addWidget(min_ratio_widget)
+
+        # 全量 (idx 5)
         full_widget = QWidget()
         self.rule_params_stack.addWidget(full_widget)
 
@@ -422,6 +446,10 @@ class SampleTool(QWidget):
                     combo.setCurrentIndex(idx)
                     break
 
+    def _on_subj_input_changed(self) -> None:
+        """打字时启动防抖计时器，避免每按键都查询"""
+        self._subj_debounce.start()
+
     def _update_subj_preview(self) -> None:
         if self._df is None:
             return
@@ -462,7 +490,8 @@ class SampleTool(QWidget):
 
         # 构建抽样规则
         rule_mode_id = self.rule_mode_group.checkedId()
-        rule_mode_map = {0: "amount", 1: "date", 2: "ratio", 3: "full"}
+        rule_mode_map = {0: "amount", 1: "date", 2: "ratio",
+                          3: "max_count", 4: "min_ratio", 5: "full"}
         rule_mode = rule_mode_map[rule_mode_id]
 
         try:
@@ -477,6 +506,13 @@ class SampleTool(QWidget):
                 params = {
                     "percentage": float(self.ratio_pct.text() or 0) / 100.0,
                     "min_count": int(self.ratio_min.text() or 1),
+                }
+            elif rule_mode == "max_count":
+                params = {"max_count": int(self.max_count_n.text() or 100)}
+            elif rule_mode == "min_ratio":
+                params = {
+                    "min_count": int(self.min_ratio_n.text() or 10),
+                    "ratio": float(self.min_ratio_pct.text() or 0) / 100.0,
                 }
             else:
                 params = {}

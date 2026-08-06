@@ -6,7 +6,8 @@ import pandas as pd
 
 from core.sample_engine import (
     SubjectFilter, SpecificFilter, TopLevelFilter, FuzzyFilter,
-    build_subject_filter, SampleRule, AmountRule, DateRule, RatioRule, FullRule,
+    build_subject_filter, SampleRule, AmountRule, DateRule, RatioRule,
+    MaxCountRule, MinRatioRule, FullRule,
     build_sample_rule, SampleConfig, execute_sampling,
 )
 
@@ -132,6 +133,30 @@ class TestSampleRules:
 
     def test_full_rule(self, sample_df):
         rule = FullRule()
+        result = rule.sample(sample_df, "借方金额")
+        assert len(result) == 5
+
+    def test_max_count_rule(self, sample_df):
+        """最大 N 笔：按金额降序取前 2"""
+        rule = MaxCountRule(max_count=2)
+        result = rule.sample(sample_df, "借方金额")
+        assert len(result) == 2
+        assert result["借方金额"].abs().max() == 200000
+
+    def test_max_count_rule_zero(self, sample_df):
+        rule = MaxCountRule(max_count=0)
+        result = rule.sample(sample_df, "借方金额")
+        assert len(result) == 0
+
+    def test_min_ratio_rule(self, sample_df):
+        """最小 N 笔 + 比例：前 2 必选，剩余按 50% 随机补抽"""
+        rule = MinRatioRule(min_count=2, ratio=0.5)
+        result = rule.sample(sample_df, "借方金额")
+        assert 3 <= len(result) <= 4  # 2 必选 + 1-2 补抽
+
+    def test_min_ratio_rule_all(self, sample_df):
+        """min_count ≥ 总行数 = 全量"""
+        rule = MinRatioRule(min_count=10, ratio=0.5)
         result = rule.sample(sample_df, "借方金额")
         assert len(result) == 5
 
