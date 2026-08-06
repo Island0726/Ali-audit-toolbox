@@ -15,6 +15,8 @@ from PySide6.QtGui import QColor
 import pandas as pd
 
 from core.rename_engine import RenameEngine, RenamePreviewItem
+from core.sheet_selector import SheetSelector
+from core.theme import get_text_color
 
 
 class RenameTool(QWidget):
@@ -105,7 +107,10 @@ class RenameTool(QWidget):
         self.btn_load_mapping.clicked.connect(self._on_load_mapping)
         self.btn_export_names = QPushButton("导出文件名")
         self.btn_export_names.clicked.connect(self._on_export_names)
+        self.sheet_selector = SheetSelector()
+        self.sheet_selector.sheet_changed.connect(self._on_sheet_changed)
         file_row.addWidget(self.edit_mapping_file, 1)
+        file_row.addWidget(self.sheet_selector, 0)
         file_row.addWidget(self.btn_load_mapping)
         file_row.addWidget(self.btn_export_names)
         tb_layout.addLayout(file_row)
@@ -244,11 +249,20 @@ class RenameTool(QWidget):
     def _load_mapping_file(self, file_path: str) -> None:
         """加载对照表文件并填充下拉框"""
         try:
+            # 初始化 sheet 选择
+            from core.utils import find_best_sheet
+            preferred = find_best_sheet(file_path)
+            self.sheet_selector.set_file(file_path, preferred_sheet=preferred)
+
+            sheet = self.sheet_selector.current_sheet() or None
             ext = os.path.splitext(file_path)[1].lower()
             if ext == ".csv":
                 df = pd.read_csv(file_path, dtype=str)
             else:
-                df = pd.read_excel(file_path, dtype=str)
+                if sheet:
+                    df = pd.read_excel(file_path, sheet_name=sheet, dtype=str)
+                else:
+                    df = pd.read_excel(file_path, dtype=str)
 
             self.edit_mapping_file.setText(file_path)
             self._mapping_df = df
@@ -271,6 +285,12 @@ class RenameTool(QWidget):
             self.status_message.emit(f"已加载对照表: {os.path.basename(file_path)}")
         except Exception as e:
             QMessageBox.critical(self, "错误", f"无法读取对照表:\n{e}")
+
+    def _on_sheet_changed(self, sheet_name: str) -> None:
+        """sheet 切换后重新加载数据"""
+        file_path = self.edit_mapping_file.text()
+        if file_path and sheet_name:
+            self._load_mapping_file(file_path)
 
     def _on_export_names(self) -> None:
         """导出当前文件夹中的文件名到 Excel 对照表模板"""

@@ -15,7 +15,8 @@ from core.sample_engine import (
     build_subject_filter, build_sample_rule, SampleConfig, execute_sampling,
 )
 from core.journal_engine import JournalEngine
-from core.utils import smart_header_row
+from core.utils import smart_header_row, find_best_sheet
+from core.sheet_selector import SheetSelector
 from core.theme import get_text_color, get_warning_bg_color
 
 
@@ -45,9 +46,12 @@ class SampleTool(QWidget):
         self.file_path.setPlaceholderText("选择 Excel/CSV 序时帐...")
         self.btn_file = QPushButton("选择文件")
         self.btn_file.clicked.connect(self._on_load_file)
+        self.sheet_selector = SheetSelector()
+        self.sheet_selector.sheet_changed.connect(self._on_sheet_changed)
         self.label_file = QLabel("")
         self.label_file.setStyleSheet("color: gray;")
         file_row.addWidget(self.file_path, 1)
+        file_row.addWidget(self.sheet_selector, 0)
         file_row.addWidget(self.btn_file)
         file_row.addWidget(self.label_file)
         file_layout.addLayout(file_row)
@@ -196,14 +200,30 @@ class SampleTool(QWidget):
         )
         if not path:
             return
-        self.load_file(path)
+        # 初始化 sheet 选择
+        if not path.lower().endswith('.csv'):
+            preferred = find_best_sheet(path)
+        else:
+            preferred = None
+        self.sheet_selector.set_file(path, preferred_sheet=preferred)
+        self._load_with_sheet(path, sheet=self.sheet_selector.current_sheet() or None)
 
-    def load_file(self, path: str) -> None:
+    def _on_sheet_changed(self, sheet_name: str) -> None:
+        if self.file_path.text() and sheet_name:
+            self._load_with_sheet(self.file_path.text(), sheet=sheet_name)
+
+    def _load_with_sheet(self, path: str, sheet: str | None) -> None:
+        self.load_file(path, sheet=sheet)
+
+    def load_file(self, path: str, sheet: str | None = None) -> None:
         """加载序时帐文件（供 handle_dropped_file 和主入口用）"""
-        header_row = smart_header_row(path)
+        header_row = smart_header_row(path, sheet_name=sheet)
         try:
             if path.lower().endswith(('.xlsx', '.xls')):
-                df = pd.read_excel(path, header=header_row, dtype=str)
+                if sheet:
+                    df = pd.read_excel(path, sheet_name=sheet, header=header_row, dtype=str)
+                else:
+                    df = pd.read_excel(path, header=header_row, dtype=str)
             else:
                 for enc in ["utf-8", "gbk", "gb18030", "utf-8-sig"]:
                     try:
@@ -225,8 +245,9 @@ class SampleTool(QWidget):
 
         self._df = df
         self.file_path.setText(path)
+        sheet_text = f" | sheet: {sheet}" if sheet else ""
         self.label_file.setText(
-            f"已加载 {len(df)} 行 | 表头: 第 {header_row + 1} 行"
+            f"已加载 {len(df)} 行 | 表头: 第 {header_row + 1} 行{sheet_text}"
         )
 
         cols = list(df.columns)

@@ -20,6 +20,8 @@ from core.bankflow_engine import (
 )
 from core.utils import smart_header_row
 from core.theme import get_text_color, get_warning_bg_color
+from core.sheet_selector import SheetSelector
+from core.utils import smart_header_row, find_best_sheet
 import pandas as pd
 
 
@@ -80,9 +82,14 @@ class BankflowTool(QWidget):
         self.gl_path.setReadOnly(True)
         self.gl_btn = QPushButton("选择文件")
         self.gl_btn.clicked.connect(lambda: self._load_file("gl"))
+        self.gl_sheet = SheetSelector()
+        self.gl_sheet.sheet_changed.connect(
+            lambda _s: self._on_sheet_changed("gl")
+        )
         self.gl_label = QLabel("")
         self.gl_label.setStyleSheet("color: gray;")
         gl_file_row.addWidget(self.gl_path, 1)
+        gl_file_row.addWidget(self.gl_sheet, 0)
         gl_file_row.addWidget(self.gl_btn)
         gl_file_row.addWidget(self.gl_label)
         gl_layout.addLayout(gl_file_row)
@@ -111,9 +118,14 @@ class BankflowTool(QWidget):
         self.bank_path.setReadOnly(True)
         self.bank_btn = QPushButton("选择文件")
         self.bank_btn.clicked.connect(lambda: self._load_file("bank"))
+        self.bank_sheet = SheetSelector()
+        self.bank_sheet.sheet_changed.connect(
+            lambda _s: self._on_sheet_changed("bank")
+        )
         self.bank_label = QLabel("")
         self.bank_label.setStyleSheet("color: gray;")
         bank_file_row.addWidget(self.bank_path, 1)
+        bank_file_row.addWidget(self.bank_sheet, 0)
         bank_file_row.addWidget(self.bank_btn)
         bank_file_row.addWidget(self.bank_label)
         bank_layout.addLayout(bank_file_row)
@@ -176,13 +188,26 @@ class BankflowTool(QWidget):
         )
         if not path:
             return
+        # 初始化 sheet 选择
+        if not path.lower().endswith('.csv'):
+            preferred = find_best_sheet(path)
+        else:
+            preferred = None
+        sheet_widget = self.gl_sheet if kind == "gl" else self.bank_sheet
+        sheet_widget.set_file(path, preferred_sheet=preferred)
+        sheet = sheet_widget.current_sheet() or None
+        self._load_at_sheet(path, kind, sheet)
 
-        # 自动检测表头行
-        header_row = smart_header_row(path)
+    def _load_at_sheet(self, path: str, kind: str, sheet: str | None) -> None:
+        header_row = smart_header_row(path, sheet_name=sheet)
         try:
-            df = pd.read_excel(path, header=header_row, dtype=str) \
-                if path.lower().endswith(('.xlsx', '.xls')) else \
-                pd.read_csv(path, header=header_row, dtype=str, encoding='utf-8', errors='replace')
+            if path.lower().endswith(('.xlsx', '.xls')):
+                if sheet:
+                    df = pd.read_excel(path, sheet_name=sheet, header=header_row, dtype=str)
+                else:
+                    df = pd.read_excel(path, header=header_row, dtype=str)
+            else:
+                df = pd.read_csv(path, header=header_row, dtype=str, encoding='utf-8', errors='replace')
             df = df.dropna(how='all').dropna(axis=1, how='all')
             df.columns = [str(c).strip() for c in df.columns]
         except Exception as e:
@@ -190,10 +215,11 @@ class BankflowTool(QWidget):
             return
 
         cols = list(df.columns)
+        sheet_text = f" | sheet: {sheet}" if sheet else ""
         if kind == "gl":
             self._df_gl = df
             self.gl_path.setText(path)
-            self.gl_label.setText(f"已加载 {len(df)} 行 | 表头: 第 {header_row + 1} 行")
+            self.gl_label.setText(f"已加载 {len(df)} 行 | 表头: 第 {header_row + 1} 行{sheet_text}")
             for row in self.gl_mappers.values():
                 row.set_columns(cols)
             self._auto_map_columns(df, "gl")
@@ -205,6 +231,13 @@ class BankflowTool(QWidget):
                 row.set_columns(cols)
             self._auto_map_columns(df, "bank")
         self.status_message.emit(f"已加载 {os.path.basename(path)}")
+
+    def _on_sheet_changed(self, kind: str) -> None:
+        path_edit = self.gl_path if kind == "gl" else self.bank_path
+        sheet_widget = self.gl_sheet if kind == "gl" else self.bank_sheet
+        path = path_edit.text()
+        if path:
+            self._load_at_sheet(path, kind, sheet=sheet_widget.current_sheet() or None)
 
     def _auto_map_columns(self, df: pd.DataFrame, kind: str) -> None:
         """根据列名关键词自动映射"""
@@ -266,6 +299,17 @@ class BankflowTool(QWidget):
             self._load_at(path, "bank")
         else:
             self._load_at(path, "gl")
+
+    def _load_at(self, path: str, kind: str) -> None:
+        """从给定路径加载文件（拖放用），先初始化 sheet 选择"""
+        if not path.lower().endswith('.csv'):
+            preferred = find_best_sheet(path)
+        else:
+            preferred = None
+        sheet_widget = self.gl_sheet if kind == "gl" else self.bank_sheet
+        sheet_widget.set_file(path, preferred_sheet=preferred)
+        sheet = sheet_widget.current_sheet() or None
+        self._load_at_sheet(path, kind, sheet)
 
     def _load_at(self, path: str, kind: str) -> None:
         """从给定路径加载文件，复用 _load_file 逻辑但接受显式路径"""

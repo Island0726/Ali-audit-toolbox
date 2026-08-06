@@ -18,6 +18,8 @@ from core.journal_engine import (
     HierarchyRule,
 )
 from core.theme import get_text_color, get_warning_bg_color
+from core.sheet_selector import SheetSelector
+from core.utils import find_best_sheet
 
 
 class JournalTool(QWidget):
@@ -49,10 +51,14 @@ class JournalTool(QWidget):
         self.btn_balance = QPushButton("选择")
         self.btn_balance.clicked.connect(self._on_load_balance)
 
+        self.balance_sheet = SheetSelector()
+        self.balance_sheet.sheet_changed.connect(self._on_balance_sheet_changed)
+
         self.label_balance = QLabel("")
         self.label_balance.setStyleSheet("color: gray;")
 
         balance_layout.addWidget(self.edit_balance, 1)
+        balance_layout.addWidget(self.balance_sheet, 0)
         balance_layout.addWidget(self.btn_balance)
         balance_layout.addWidget(self.label_balance)
         layout.addWidget(balance_group)
@@ -82,10 +88,14 @@ class JournalTool(QWidget):
         self.btn_journal = QPushButton("选择")
         self.btn_journal.clicked.connect(self._on_load_journal)
 
+        self.journal_sheet = SheetSelector()
+        self.journal_sheet.sheet_changed.connect(self._on_journal_sheet_changed)
+
         self.label_journal = QLabel("")
         self.label_journal.setStyleSheet("color: gray;")
 
         journal_layout.addWidget(self.edit_journal, 1)
+        journal_layout.addWidget(self.journal_sheet, 0)
         journal_layout.addWidget(self.btn_journal)
         journal_layout.addWidget(self.label_journal)
         layout.addWidget(journal_group)
@@ -146,9 +156,14 @@ class JournalTool(QWidget):
         )
         if not file_path:
             return
+        # 初始化 sheet 选择
+        preferred = find_best_sheet(file_path) if not file_path.lower().endswith('.csv') else None
+        self.balance_sheet.set_file(file_path, preferred_sheet=preferred)
+        self._load_balance_from(file_path, sheet=self.balance_sheet.current_sheet() or None)
 
+    def _load_balance_from(self, file_path: str, sheet: str | None) -> None:
         try:
-            info = self._engine.detect_header_and_load(file_path)
+            info = self._engine.detect_header_and_load(file_path, sheet_name=sheet)
             if info is None:
                 QMessageBox.critical(self, "错误", "无法识别该文件的表头")
                 return
@@ -156,14 +171,15 @@ class JournalTool(QWidget):
             self._balance_info = info
             self.edit_balance.setText(file_path)
             title = info.title_summary()
+            sheet_text = f" | sheet: {sheet}" if sheet else ""
             if title:
                 title_preview = title[:60] + ("..." if len(title) > 60 else "")
                 self.label_balance.setText(
-                    f"已加载 {len(info.df)} 行 | 表头: 第 {info.header_row + 1} 行 | 标题: {title_preview}"
+                    f"已加载 {len(info.df)} 行 | 表头: 第 {info.header_row + 1} 行{sheet_text} | 标题: {title_preview}"
                 )
             else:
                 self.label_balance.setText(
-                    f"已加载 {len(info.df)} 行 | 表头: 第 {info.header_row + 1} 行"
+                    f"已加载 {len(info.df)} 行 | 表头: 第 {info.header_row + 1} 行{sheet_text}"
                 )
             self.balance_form_widget.setVisible(True)
             self._populate_balance_combos()
@@ -171,6 +187,11 @@ class JournalTool(QWidget):
             self.status_message.emit(f"已加载余额表: {os.path.basename(file_path)}")
         except Exception as e:
             QMessageBox.critical(self, "错误", f"读取余额表失败:\n{e}")
+
+    def _on_balance_sheet_changed(self, sheet_name: str) -> None:
+        file_path = self.edit_balance.text()
+        if file_path and sheet_name:
+            self._load_balance_from(file_path, sheet=sheet_name)
 
     def _populate_balance_combos(self) -> None:
         cols = list(self._balance_df.columns)
@@ -228,9 +249,13 @@ class JournalTool(QWidget):
         )
         if not file_path:
             return
+        preferred = find_best_sheet(file_path) if not file_path.lower().endswith('.csv') else None
+        self.journal_sheet.set_file(file_path, preferred_sheet=preferred)
+        self._load_journal_from(file_path, sheet=self.journal_sheet.current_sheet() or None)
 
+    def _load_journal_from(self, file_path: str, sheet: str | None) -> None:
         try:
-            info = self._engine.detect_header_and_load(file_path)
+            info = self._engine.detect_header_and_load(file_path, sheet_name=sheet)
             if info is None:
                 QMessageBox.critical(self, "错误", "无法识别该文件的表头")
                 return
@@ -238,14 +263,15 @@ class JournalTool(QWidget):
             self._journal_info = info
             self.edit_journal.setText(file_path)
             title = info.title_summary()
+            sheet_text = f" | sheet: {sheet}" if sheet else ""
             if title:
                 title_preview = title[:60] + ("..." if len(title) > 60 else "")
                 self.label_journal.setText(
-                    f"已加载 {len(info.df)} 行 | 表头: 第 {info.header_row + 1} 行 | 标题: {title_preview}"
+                    f"已加载 {len(info.df)} 行 | 表头: 第 {info.header_row + 1} 行{sheet_text} | 标题: {title_preview}"
                 )
             else:
                 self.label_journal.setText(
-                    f"已加载 {len(info.df)} 行 | 表头: 第 {info.header_row + 1} 行"
+                    f"已加载 {len(info.df)} 行 | 表头: 第 {info.header_row + 1} 行{sheet_text}"
                 )
             self.journal_form_widget.setVisible(True)
             self._populate_journal_combos()
@@ -253,6 +279,11 @@ class JournalTool(QWidget):
             self.status_message.emit(f"已加载序时帐: {os.path.basename(file_path)}")
         except Exception as e:
             QMessageBox.critical(self, "错误", f"读取序时帐失败:\n{e}")
+
+    def _on_journal_sheet_changed(self, sheet_name: str) -> None:
+        file_path = self.edit_journal.text()
+        if file_path and sheet_name:
+            self._load_journal_from(file_path, sheet=sheet_name)
 
     def _populate_journal_combos(self) -> None:
         cols = list(self._journal_df.columns)
@@ -424,7 +455,10 @@ class JournalTool(QWidget):
 
     def _on_load_balance_at(self, path: str) -> None:
         try:
-            info = self._engine.detect_header_and_load(path)
+            preferred = find_best_sheet(path) if not path.lower().endswith('.csv') else None
+            self.balance_sheet.set_file(path, preferred_sheet=preferred)
+            sheet = self.balance_sheet.current_sheet() or None
+            info = self._engine.detect_header_and_load(path, sheet_name=sheet)
             if info is None:
                 QMessageBox.critical(self, "错误", "无法识别该文件的表头")
                 return
@@ -450,7 +484,10 @@ class JournalTool(QWidget):
 
     def _on_load_journal_at(self, path: str) -> None:
         try:
-            info = self._engine.detect_header_and_load(path)
+            preferred = find_best_sheet(path) if not path.lower().endswith('.csv') else None
+            self.journal_sheet.set_file(path, preferred_sheet=preferred)
+            sheet = self.journal_sheet.current_sheet() or None
+            info = self._engine.detect_header_and_load(path, sheet_name=sheet)
             if info is None:
                 QMessageBox.critical(self, "错误", "无法识别该文件的表头")
                 return

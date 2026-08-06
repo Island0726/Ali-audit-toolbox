@@ -13,14 +13,15 @@ HEADER_KEYWORDS = [
 ]
 
 
-def smart_header_row(file_path: str, max_check: int = 15) -> int:
+def smart_header_row(file_path: str, max_check: int = 15,
+                       sheet_name: str | int | None = None) -> int:
     """智能检测表头行：返回得分最高的行号（0-based）
 
     扫描前 max_check 行，每行打分 = 包含 HEADER_KEYWORDS 中任一关键词的非空 cell 数。
     最高分行作为表头；之前行视为标题/前置元数据。
     """
     try:
-        raw = _read_raw(file_path, header=None)
+        raw = _read_raw(file_path, header=None, sheet_name=sheet_name)
     except Exception:
         return 0
 
@@ -46,8 +47,57 @@ def smart_header_row(file_path: str, max_check: int = 15) -> int:
     return best_row if best_score > 0 else 0
 
 
+def list_excel_sheets(file_path: str) -> list[str]:
+    """获取 Excel 文件中所有工作表名。CSV 文件返回空列表"""
+    ext = os.path.splitext(file_path)[1].lower()
+    if ext == ".csv":
+        return []
+    if ext == ".xls":
+        # xlrd 只读 .xls，需要先 import 检查
+        try:
+            import xlrd
+            with xlrd.open_workbook(file_path) as wb:
+                return wb.sheet_names()
+        except Exception:
+            return []
+    try:
+        with pd.ExcelFile(file_path) as xls:
+            return list(xls.sheet_names)
+    except Exception:
+        return []
+
+
+def find_best_sheet(file_path: str) -> str | None:
+    """在多 sheet 文件中自动选择最佳 sheet：含表头关键词最多行的 sheet。
+    如果只有 1 个 sheet 直接返回。"""
+    sheets = list_excel_sheets(file_path)
+    if not sheets:
+        return None
+    if len(sheets) == 1:
+        return sheets[0]
+    best = None
+    best_score = -1
+    for s in sheets:
+        try:
+            row = smart_header_row(file_path, sheet_name=s)
+            raw = _read_raw(file_path, header=None, sheet_name=s)
+            if raw.empty or row >= len(raw):
+                continue
+            score = sum(
+                1 for c in raw.iloc[row]
+                if pd.notna(c) and any(kw in str(c) for kw in HEADER_KEYWORDS)
+            )
+            if score > best_score:
+                best_score = score
+                best = s
+        except Exception:
+            continue
+    return best if best is not None else sheets[0]
+
+
 def _read_raw(file_path: str, **kwargs) -> pd.DataFrame:
     ext = os.path.splitext(file_path)[1].lower()
+    sheet_name = kwargs.pop("sheet_name", None)
     if ext == ".csv":
         for enc in ["utf-8", "gbk", "gb18030", "utf-8-sig"]:
             try:
@@ -55,4 +105,4 @@ def _read_raw(file_path: str, **kwargs) -> pd.DataFrame:
             except UnicodeDecodeError:
                 continue
         return pd.read_csv(file_path, dtype=str, **kwargs)
-    return pd.read_excel(file_path, dtype=str, **kwargs)
+    return pd.read_excel(file_path, sheet_name=sheet_name, dtype=str, **kwargs)

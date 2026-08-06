@@ -142,23 +142,30 @@ class JournalEngine:
     FOOTER_KEYWORDS = ["合计", "总计", "小计", "total", "subtotal"]
 
     def detect_header_and_load(
-        self, file_path: str, max_inspect_rows: int = 15
+        self, file_path: str, max_inspect_rows: int = 15,
+        sheet_name: str | int | None = None,
     ) -> TableInfo | None:
         """智能读取表：自动检测表头行位置，跳过标题/空行/合计行
 
         Args:
             file_path: 文件路径
             max_inspect_rows: 最多检查前 N 行
+            sheet_name: Excel 工作表名（None=自动选择最佳）
         Returns:
             TableInfo 或 None（读取失败）
         """
-        from core.utils import smart_header_row
-        header_row = smart_header_row(file_path, max_inspect_rows)
+        from core.utils import smart_header_row, find_best_sheet
+        if sheet_name is None and not file_path.lower().endswith('.csv'):
+            sheet_name = find_best_sheet(file_path)
+        header_row = smart_header_row(file_path, max_inspect_rows, sheet_name=sheet_name)
         ext = os.path.splitext(file_path)[1].lower()
         if ext == ".csv":
             raw = self._read_csv_raw(file_path)
         elif ext in [".xlsx", ".xls"]:
-            raw = pd.read_excel(file_path, header=None, dtype=str)
+            try:
+                raw = pd.read_excel(file_path, header=None, sheet_name=sheet_name, dtype=str)
+            except Exception:
+                return None
         else:
             return None
 
