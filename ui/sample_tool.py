@@ -1,4 +1,4 @@
-"""凭证抽查 — UI 组件"""
+"""凭证抽查 — UI 组件（支持文件上传 + MySQL 数据库直连）"""
 from __future__ import annotations
 
 import os
@@ -7,7 +7,7 @@ from PySide6.QtWidgets import (
     QWidget, QVBoxLayout, QHBoxLayout, QLabel, QLineEdit, QPushButton,
     QTableWidget, QTableWidgetItem, QHeaderView, QFileDialog, QMessageBox,
     QGroupBox, QComboBox, QFormLayout, QRadioButton, QButtonGroup,
-    QSplitter, QTextEdit, QStackedWidget,
+    QTextEdit, QStackedWidget, QGridLayout,
 )
 from PySide6.QtCore import Qt, Signal
 
@@ -18,6 +18,7 @@ from core.journal_engine import JournalEngine
 from core.utils import smart_header_row, find_best_sheet
 from core.sheet_selector import SheetSelector
 from core.theme import get_text_color, get_warning_bg_color
+from core.db_connector import DBConfig, DBConnector
 
 
 class SampleTool(QWidget):
@@ -36,25 +37,96 @@ class SampleTool(QWidget):
         layout.setContentsMargins(20, 20, 20, 20)
         layout.setSpacing(12)
 
-        # ── 1️⃣ 上传序时帐 + 列映射 ──
-        file_group = QGroupBox("1️⃣ 上传序时帐")
+        # ── 1️⃣ 数据源 ──
+        file_group = QGroupBox("1️⃣ 数据源")
         file_layout = QVBoxLayout(file_group)
 
-        file_row = QHBoxLayout()
+        # 模式切换
+        mode_row = QHBoxLayout()
+        self.src_mode_group = QButtonGroup()
+        self.rb_file = QRadioButton("📁 上传文件")
+        self.rb_db = QRadioButton("🗄️ 连接数据库")
+        self.src_mode_group.addButton(self.rb_file, 0)
+        self.src_mode_group.addButton(self.rb_db, 1)
+        self.rb_file.setChecked(True)
+        self.src_mode_group.idClicked.connect(self._on_source_mode_changed)
+        mode_row.addWidget(self.rb_file)
+        mode_row.addWidget(self.rb_db)
+        mode_row.addStretch()
+        file_layout.addLayout(mode_row)
+
+        # 数据源栈：0=文件, 1=数据库
+        self.src_stack = QStackedWidget()
+
+        # 页面 0：文件上传
+        file_page = QWidget()
+        file_page_layout = QVBoxLayout(file_page)
+        file_page_layout.setContentsMargins(0, 0, 0, 0)
+
+        file_row_inner = QHBoxLayout()
         self.file_path = QLineEdit()
         self.file_path.setReadOnly(True)
         self.file_path.setPlaceholderText("选择 Excel/CSV 序时帐...")
         self.btn_file = QPushButton("选择文件")
         self.btn_file.clicked.connect(self._on_load_file)
-        self.sheet_selector = SheetSelector()
-        self.sheet_selector.sheet_changed.connect(self._on_sheet_changed)
+        self.file_sheet = SheetSelector()
+        self.file_sheet.sheet_changed.connect(self._on_sheet_changed)
         self.label_file = QLabel("")
         self.label_file.setStyleSheet("color: gray;")
-        file_row.addWidget(self.file_path, 1)
-        file_row.addWidget(self.sheet_selector, 0)
-        file_row.addWidget(self.btn_file)
-        file_row.addWidget(self.label_file)
-        file_layout.addLayout(file_row)
+        file_row_inner.addWidget(self.file_path, 1)
+        file_row_inner.addWidget(self.file_sheet, 0)
+        file_row_inner.addWidget(self.btn_file)
+        file_row_inner.addWidget(self.label_file)
+        file_page_layout.addLayout(file_row_inner)
+        self.src_stack.addWidget(file_page)
+
+        # 页面 1：数据库连接
+        db_page = QWidget()
+        db_page_layout = QGridLayout(db_page)
+        db_page_layout.setContentsMargins(0, 0, 0, 0)
+        db_page_layout.setVerticalSpacing(4)
+
+        self.db_host = QLineEdit("127.0.0.1")
+        self.db_port = QLineEdit("3306")
+        self.db_port.setFixedWidth(60)
+        self.db_user = QLineEdit("root")
+        self.db_password = QLineEdit("")
+        self.db_password.setEchoMode(QLineEdit.Password)
+        self.db_database = QLineEdit("")
+        self.db_database.setPlaceholderText("输入数据库名后点 [连接]")
+        self.db_table = QComboBox()
+        self.db_table.setEnabled(False)
+        self.db_where = QLineEdit("")
+        self.db_where.setPlaceholderText("可选: WHERE 过滤条件（如 date >= '2025-01-01'）")
+        self.btn_db_test = QPushButton("测试连接")
+        self.btn_db_test.clicked.connect(self._on_db_test)
+        self.btn_db_load = QPushButton("连接并加载")
+        self.btn_db_load.clicked.connect(self._on_db_load)
+        self.btn_db_load.setEnabled(False)
+        self.label_db_status = QLabel("")
+        self.label_db_status.setStyleSheet("color: gray;")
+
+        db_page_layout.addWidget(QLabel("主机:"), 0, 0)
+        db_page_layout.addWidget(self.db_host, 0, 1)
+        db_page_layout.addWidget(QLabel("端口:"), 0, 2)
+        db_page_layout.addWidget(self.db_port, 0, 3)
+        db_page_layout.addWidget(QLabel("用户:"), 1, 0)
+        db_page_layout.addWidget(self.db_user, 1, 1)
+        db_page_layout.addWidget(QLabel("密码:"), 1, 2)
+        db_page_layout.addWidget(self.db_password, 1, 3)
+        db_page_layout.addWidget(QLabel("数据库:"), 2, 0)
+        db_page_layout.addWidget(self.db_database, 2, 1)
+        db_page_layout.addWidget(self.btn_db_test, 2, 2, 1, -1)
+        db_page_layout.addWidget(QLabel("表名:"), 3, 0)
+        db_page_layout.addWidget(self.db_table, 3, 1, 1, 3)
+        db_page_layout.addWidget(QLabel("过滤:"), 4, 0)
+        db_page_layout.addWidget(self.db_where, 4, 1, 1, 3)
+        db_page_layout.addWidget(self.btn_db_load, 5, 0, 1, -1)
+        db_page_layout.addWidget(self.label_db_status, 6, 0, 1, -1)
+        self.src_stack.addWidget(db_page)
+
+        file_layout.addWidget(self.src_stack)
+        self._sheet_selector = self.file_sheet
 
         self.column_form = QFormLayout()
         self.mappers: dict[str, QComboBox] = {}
@@ -193,6 +265,68 @@ class SampleTool(QWidget):
 
     # ── 文件加载 ──
 
+    def _on_source_mode_changed(self, idx: int) -> None:
+        """切换数据源：文件/数据库"""
+        self.src_stack.setCurrentIndex(idx)
+
+    def _on_db_test(self) -> None:
+        """测试数据库连接"""
+        cfg = DBConfig(
+            host=self.db_host.text().strip(),
+            port=int(self.db_port.text() or 3306),
+            user=self.db_user.text().strip(),
+            password=self.db_password.text(),
+            database=self.db_database.text().strip(),
+        )
+        self._db_conn = DBConnector(cfg)
+        if self._db_conn.test():
+            self.label_db_status.setText("✅ 连接成功！正在加载表列表...")
+            tables = self._db_conn.list_tables()
+            self.db_table.clear()
+            self.db_table.addItems(tables)
+            self.db_table.setEnabled(True)
+            self.btn_db_load.setEnabled(True)
+            self.label_db_status.setText(f"✅ 连接成功，{len(tables)} 张表可用")
+            self.status_message.emit("数据库连接成功")
+        else:
+            self.label_db_status.setText("❌ 连接失败，请检查参数")
+            self.btn_db_load.setEnabled(False)
+
+    def _on_db_load(self) -> None:
+        """从数据库加载数据"""
+        if not hasattr(self, "_db_conn"):
+            QMessageBox.warning(self, "提示", "请先测试连接")
+            return
+        table = self.db_table.currentText()
+        if not table:
+            QMessageBox.warning(self, "提示", "请选择表名")
+            return
+        try:
+            where = self.db_where.text().strip()
+            sql = f"SELECT * FROM `{table}`"
+            if where:
+                sql += f" WHERE {where}"
+            df = self._db_conn.query(sql)
+            if df.empty:
+                QMessageBox.warning(self, "提示", "查询结果为空")
+                return
+            self._df = df
+            self.file_path.setText(f"{self.db_database.text()}.{table}")
+            self.label_file.setText(f"已加载 {len(df)} 行")
+            self._populate_column_combos(df)
+            self._auto_map_columns(df)
+            self._update_subj_preview()
+            self.status_message.emit(f"已从数据库加载: {len(df)} 行")
+        except Exception as e:
+            QMessageBox.critical(self, "错误", f"加载失败:\n{e}")
+
+    def _populate_column_combos(self, df: pd.DataFrame) -> None:
+        cols = list(df.columns)
+        for combo in self.mappers.values():
+            combo.clear()
+            combo.addItem("(未选择)")
+            combo.addItems(cols)
+
     def _on_load_file(self) -> None:
         path, _ = QFileDialog.getOpenFileName(
             self, "选择序时帐", "",
@@ -205,8 +339,8 @@ class SampleTool(QWidget):
             preferred = find_best_sheet(path)
         else:
             preferred = None
-        self.sheet_selector.set_file(path, preferred_sheet=preferred)
-        self._load_with_sheet(path, sheet=self.sheet_selector.current_sheet() or None)
+        self.file_sheet.set_file(path, preferred_sheet=preferred)
+        self._load_with_sheet(path, sheet=self.file_sheet.current_sheet() or None)
 
     def _on_sheet_changed(self, sheet_name: str) -> None:
         if self.file_path.text() and sheet_name:
