@@ -611,9 +611,11 @@ class JournalEngine:
         own_debit = row["__debit__"] != 0
         own_credit = row["__credit__"] != 0
         own_ambiguous = own_debit and own_credit
+        own_acct = str(row["__acct__"]).strip() if row["__acct__"] else ""
 
         if own_ambiguous:
-            return [r["__acct__"] for _, r in self._iter_rows(row, group, exclude_self, exclude_keys)]
+            raw = [r["__acct__"] for _, r in self._iter_rows(row, group, exclude_self, exclude_keys)]
+            return [a for a in raw if a and a != own_acct]
 
         # 第一轮：反向行 + 红字冲销行
         opposite_accts: list[str] = []
@@ -629,7 +631,7 @@ class JournalEngine:
                 opposite_accts.append(other_row["__acct__"])
 
         if opposite_accts:
-            return opposite_accts
+            return [a for a in opposite_accts if a and a != own_acct]
 
         # 第二轮（兜底）：同向方向行（单边凭证）
         same_accts: list[str] = []
@@ -641,7 +643,7 @@ class JournalEngine:
             elif own_credit and not own_debit and other_credit and not other_debit:
                 same_accts.append(other_row["__acct__"])
 
-        return same_accts
+        return [a for a in same_accts if a and a != own_acct]
 
     def _iter_rows(self, row: pd.Series, group: pd.DataFrame, exclude_self: bool, exclude_keys: set[str] | None):
         """生成满足条件的行迭代器"""
