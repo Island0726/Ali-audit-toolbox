@@ -265,7 +265,7 @@ class SampleTool(QWidget):
         self.btn_run.clicked.connect(self._on_run)
         self.btn_run.setStyleSheet("""
             QPushButton:enabled {
-                background-color: #007AFF; color: white; font-weight: bold;
+                background-color: #34C759; color: white; font-weight: bold;
                 border-radius: 6px;
             }
             QPushButton:disabled {
@@ -495,6 +495,7 @@ class SampleTool(QWidget):
         if mode == "all":
             self.label_subj_preview.setText("全科目，不进行科目过滤")
             return
+        try:
             f = build_subject_filter(mode, self.subj_input.text())
             code_col = self.mappers["科目代码列"].currentText()
             name_col = self.mappers["科目名称列"].currentText()

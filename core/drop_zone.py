@@ -41,7 +41,7 @@ class DropZone(QFrame):
         if active:
             self.setStyleSheet("""
                 #drop_zone {
-                    border: 2px dashed #007AFF;
+                    border: 2px dashed #34C759;
                     background: rgba(0, 122, 255, 0.1);
                     border-radius: 6px;
                 }
