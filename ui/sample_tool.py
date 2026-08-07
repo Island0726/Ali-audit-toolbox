@@ -10,6 +10,7 @@ from PySide6.QtWidgets import (
     QCheckBox, QTextEdit, QStackedWidget, QGridLayout, QSplitter,
 )
 from PySide6.QtCore import Qt, Signal, QTimer, QSettings
+from PySide6.QtGui import QColor
 
 from core.sample_engine import (
     build_subject_filter, build_sample_rule, SampleConfig, execute_sampling,
@@ -18,7 +19,7 @@ from core.sample_engine import (
 from core.journal_engine import JournalEngine
 from core.utils import smart_header_row, find_best_sheet
 from core.sheet_selector import SheetSelector
-from core.theme import get_text_color
+from core.theme import ThemeMode, theme_manager
 from core.db_connector import DBConfig, DBConnector
 
 
@@ -701,7 +702,11 @@ class SampleTool(QWidget):
                 else:
                     text = str(val)
                 item = QTableWidgetItem(text)
-                item.setForeground(get_text_color())
+                c = QColor(0, 0, 0) if theme_manager.current_effective() != ThemeMode.DARK else QColor("#f0f0f0")
+                item.setForeground(c)
+                f = item.font()
+                f.setBold(True)
+                item.setFont(f)
                 self.preview_table.setItem(r, c, item)
 
         self.preview_table.resizeColumnsToContents()
