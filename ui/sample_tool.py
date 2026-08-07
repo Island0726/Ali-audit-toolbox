@@ -646,6 +646,17 @@ class SampleTool(QWidget):
             return
 
         # 重新加载完整数据
+        # 预览被限制为 100 行，提示可能数据量较大
+        if len(self._df) >= 100:
+            reply = QMessageBox.question(
+                self, "确认加载",
+                "文件可能包含大量数据，完整加载可能耗时较长。\n\n"
+                "确定要加载全部数据吗？",
+                QMessageBox.Yes | QMessageBox.No,
+            )
+            if reply != QMessageBox.Yes:
+                return
+
         self.status_message.emit("正在加载完整数据...")
         from PySide6.QtWidgets import QApplication
         QApplication.processEvents()
