@@ -170,6 +170,17 @@ class TestSampleRules:
         result = rule.sample(sample_df, "借方金额")
         assert len(result) <= 2  # 可能去重后只有1-2
 
+    def test_groupby_top_level(self, sample_df):
+        """全科目模式：按一级科目分组后逐组抽样"""
+        # 一级科目: 1002(2笔), 6601(2笔), 1001(1笔)
+        rule = RatioRule(percentage=1.0)  # 每组100%全抽
+        rule.group_col = "一级科目"
+        df = sample_df.copy()
+        df["一级科目"] = ["1002", "1002", "6601", "6601", "1001"]
+        result = rule.sample(df, "借方金额")
+        # 全抽
+        assert len(result) == 5
+
 
 class TestBuildHelpers:
     def test_build_subject_filter_specific(self):

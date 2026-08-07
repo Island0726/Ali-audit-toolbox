@@ -110,9 +110,20 @@ def build_subject_filter(mode: str, value: str) -> SubjectFilter:
 @dataclass
 class SampleRule:
     """抽样规则基类"""
-    mode: str = ""   # "amount" | "date" | "ratio" | "full"
+    mode: str = ""   # "amount" | "date" | "ratio" | "extreme" | "full"
+    group_col: str = ""   # 非空时，按该列分组后逐组应用 sample()
 
     def sample(self, df: pd.DataFrame, amount_col: str) -> pd.DataFrame:
+        if self.group_col and self.group_col in df.columns:
+            results = []
+            for _, group in df.groupby(self.group_col):
+                results.append(self._sample_one(group, amount_col))
+            if not results:
+                return df.iloc[0:0]
+            return pd.concat(results, ignore_index=True)
+        return self._sample_one(df, amount_col)
+
+    def _sample_one(self, df: pd.DataFrame, amount_col: str) -> pd.DataFrame:
         raise NotImplementedError
 
 
@@ -123,7 +134,7 @@ class AmountRule(SampleRule):
         self.big_threshold = float(big_threshold)
         self.small_ratio = float(small_ratio)  # 0-1
 
-    def sample(self, df: pd.DataFrame, amount_col: str) -> pd.DataFrame:
+    def _sample_one(self, df: pd.DataFrame, amount_col: str) -> pd.DataFrame:
         amts = df[amount_col].abs()
         big_mask = amts >= self.big_threshold
         big_df = df[big_mask]
@@ -134,9 +145,7 @@ class AmountRule(SampleRule):
             return df
         sample_n = max(1, int(round(len(small_df) * self.small_ratio)))
         sampled_small = small_df.sample(n=min(sample_n, len(small_df)), random_state=42)
-        # 大额在前，小额在后
-        result = pd.concat([big_df, sampled_small], ignore_index=True)
-        return result
+        return pd.concat([big_df, sampled_small], ignore_index=True)
 
 
 class DateRule(SampleRule):
@@ -145,7 +154,7 @@ class DateRule(SampleRule):
         super().__init__(mode="date")
         self.per_month_count = int(per_month_count)
 
-    def sample(self, df: pd.DataFrame, amount_col: str) -> pd.DataFrame:
+    def _sample_one(self, df: pd.DataFrame, amount_col: str) -> pd.DataFrame:
         if "_month_" not in df.columns:
             return df.copy()
         per_month = int(self.per_month_count)
@@ -165,7 +174,7 @@ class RatioRule(SampleRule):
         self.percentage = float(percentage)
         self.min_count = int(min_count)
 
-    def sample(self, df: pd.DataFrame, amount_col: str) -> pd.DataFrame:
+    def _sample_one(self, df: pd.DataFrame, amount_col: str) -> pd.DataFrame:
         if self.percentage >= 1:
             return df.copy()
         if self.percentage <= 0:
@@ -181,38 +190,23 @@ class MaxCountRule(SampleRule):
         super().__init__(mode="max_count")
         self.max_count = int(max_count)
 
-    def sample(self, df: pd.DataFrame, amount_col: str) -> pd.DataFrame:
+    def _sample_one(self, df: pd.DataFrame, amount_col: str) -> pd.DataFrame:
         if self.max_count <= 0:
             return df.iloc[0:0]
         n = min(self.max_count, len(df))
-        # 按金额降序取前 N
         df_sorted = df.sort_values(amount_col, key=abs, ascending=False)
         return df_sorted.head(n).copy()
 
 
 class ExtremeRule(SampleRule):
-    """两端抽样：金额绝对值最大N笔 + 最小N笔，剩余按比例/指定补抽
-
-    当指定 group_col 时，按该列分组，每组独立应用两端抽样。
-    """
+    """两端抽样：金额绝对值最大N笔 + 最小N笔，剩余按比例/指定补抽"""
     def __init__(self, top_n: int, bottom_n: int, fill_mode: str, fill_value: float,
                  group_col: str = ""):
-        super().__init__(mode="extreme")
+        super().__init__(mode="extreme", group_col=group_col)
         self.top_n = int(top_n)
         self.bottom_n = int(bottom_n)
         self.fill_mode = fill_mode
         self.fill_value = float(fill_value)
-        self.group_col = group_col
-
-    def sample(self, df: pd.DataFrame, amount_col: str) -> pd.DataFrame:
-        if self.group_col and self.group_col in df.columns:
-            results = []
-            for _, group in df.groupby(self.group_col):
-                results.append(self._sample_one(group, amount_col))
-            if not results:
-                return df.iloc[0:0]
-            return pd.concat(results, ignore_index=True)
-        return self._sample_one(df, amount_col)
 
     def _sample_one(self, df: pd.DataFrame, amount_col: str) -> pd.DataFrame:
         if df.empty:
@@ -271,13 +265,14 @@ def build_sample_rule(mode: str, params: dict) -> SampleRule:
             min_count=params.get("min_count", 1),
         )
     if mode == "extreme":
-        return ExtremeRule(
+        rule = ExtremeRule(
             top_n=params.get("top_n", 10),
             bottom_n=params.get("bottom_n", 5),
             fill_mode=params.get("fill_mode", "ratio"),
             fill_value=params.get("fill_value", 0.1),
-            group_col=params.get("group_col", ""),
         )
+        rule.group_col = params.get("group_col", "")
+        return rule
     if mode == "full":
         return FullRule()
     return SampleRule(mode=mode)
@@ -330,9 +325,8 @@ def execute_sampling(
     )
     filtered = df[mask].copy()
 
-    # 3b. 全科目 + 两端抽样：计算一级科目用于分组
+    # 3b. 全科目 + 任意规则：按一级科目分组，逐组应用抽样规则
     if (config.subject_filter.mode == "all"
-            and isinstance(config.sample_rule, ExtremeRule)
             and config.account_code_col):
         filtered["__一级__"] = filtered[config.account_code_col].apply(_first_level_code)
         config.sample_rule.group_col = "__一级__"

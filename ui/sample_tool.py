@@ -197,6 +197,9 @@ class SampleTool(QWidget):
             self.subj_mode_group.addButton(rb, ["all", "specific", "toplevel", "fuzzy"].index(mode_id))
             mode_row.addWidget(rb)
         self.subj_mode_group.button(0).setChecked(True)
+        self.subj_mode_group.idClicked.connect(self._on_subj_mode_changed)
+        self.subj_input.setVisible(False)   # 默认全科目，隐藏输入框
+        self.label_subj_preview.setVisible(False)
         mode_row.addStretch()
         subj_layout.addLayout(mode_row)
 
@@ -557,6 +560,14 @@ class SampleTool(QWidget):
     def _on_subj_input_changed(self) -> None:
         """打字时启动防抖计时器，避免每按键都查询"""
         self._subj_debounce.start()
+
+    def _on_subj_mode_changed(self, idx: int) -> None:
+        """科目过滤模式切换：全科目时隐藏输入框"""
+        is_all = (idx == 0)  # 全科目在第 0 个
+        self.subj_input.setVisible(not is_all)
+        self.label_subj_preview.setVisible(not is_all)
+        # 立即更新预览
+        self._update_subj_preview()
 
     def _update_subj_preview(self) -> None:
         if self._df is None:
