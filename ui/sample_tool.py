@@ -31,13 +31,9 @@ class SecurePasswordEdit(QLineEdit):
         pass  # 禁用右键菜单（阻止复制）
 
     def keyPressEvent(self, event):
-        from PySide6.QtGui import QKeyEvent
-        from PySide6.QtCore import QEvent
-        # 阻止 Ctrl+C 复制
-        if event.matches(QKeyEvent.Copy):
-            return
-        # 阻止 Ctrl+A 全选
-        if event.matches(QKeyEvent.SelectAll):
+        # 阻止 Ctrl+C/Cmd+C 复制、Ctrl+A/Cmd+A 全选
+        ctrl = event.modifiers() & Qt.ControlModifier
+        if ctrl and event.key() in (Qt.Key_C, Qt.Key_A):
             return
         super().keyPressEvent(event)
 
