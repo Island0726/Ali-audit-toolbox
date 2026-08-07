@@ -7,7 +7,7 @@ from PySide6.QtWidgets import (
     QWidget, QVBoxLayout, QHBoxLayout, QLabel, QLineEdit, QPushButton,
     QTableWidget, QTableWidgetItem, QHeaderView, QFileDialog, QMessageBox,
     QGroupBox, QComboBox, QFormLayout, QRadioButton, QButtonGroup,
-    QCheckBox, QTextEdit, QStackedWidget, QGridLayout,
+    QCheckBox, QTextEdit, QStackedWidget, QGridLayout, QSplitter,
 )
 from PySide6.QtCore import Qt, Signal, QTimer, QSettings
 
@@ -56,6 +56,12 @@ class SampleTool(QWidget):
         layout = QVBoxLayout(self)
         layout.setContentsMargins(20, 20, 20, 20)
         layout.setSpacing(12)
+
+        # ── 左右分栏：左侧配置 + 右侧预览 ──
+        self._config_widget = QWidget()
+        left_inner = QVBoxLayout(self._config_widget)
+        left_inner.setContentsMargins(0, 0, 0, 0)
+        left_inner.setSpacing(12)
 
         # ── 1️⃣ 数据源 ──
         file_group = QGroupBox("1️⃣ 数据源")
@@ -181,7 +187,7 @@ class SampleTool(QWidget):
             self.column_form.addRow(field + ":", combo)
         file_layout.addLayout(self.column_form)
 
-        layout.addWidget(file_group)
+        left_inner.addWidget(file_group)
 
         # ── 2️⃣ 科目过滤 ──
         subj_group = QGroupBox("2️⃣ 科目过滤")
@@ -222,7 +228,7 @@ class SampleTool(QWidget):
         self.label_subj_preview.setStyleSheet("color: gray;")
         subj_layout.addWidget(self.label_subj_preview)
 
-        layout.addWidget(subj_group)
+        left_inner.addWidget(subj_group)
 
         # ── 3️⃣ 抽样规则 ──
         rule_group = QGroupBox("3️⃣ 抽样规则")
@@ -300,7 +306,7 @@ class SampleTool(QWidget):
 
         self.rule_mode_group.idClicked.connect(self.rule_params_stack.setCurrentIndex)
         rule_layout.addWidget(self.rule_params_stack)
-        layout.addWidget(rule_group)
+        left_inner.addWidget(rule_group)
 
         # ── 操作按钮 ──
         btn_row = QHBoxLayout()
@@ -324,22 +330,33 @@ class SampleTool(QWidget):
         btn_row.addWidget(self.btn_run)
         btn_row.addWidget(self.btn_save)
         btn_row.addStretch()
-        layout.addLayout(btn_row)
+        left_inner.addLayout(btn_row)
 
         # ── 摘要 ──
         self.summary_view = QTextEdit()
         self.summary_view.setReadOnly(True)
         self.summary_view.setMaximumHeight(80)
-        layout.addWidget(self.summary_view)
+        left_inner.addWidget(self.summary_view)
 
-        # ── 预览 ──
-        layout.addWidget(QLabel("抽查结果预览（前 50 行）:"))
+        # ── 预览（右侧面板） ──
+        right_panel = QWidget()
+        right_layout = QVBoxLayout(right_panel)
+        right_layout.setContentsMargins(0, 0, 0, 0)
+        right_layout.addWidget(QLabel("抽查结果预览（前 50 行）:"))
         self.preview_table = QTableWidget()
         self.preview_table.setEditTriggers(QTableWidget.NoEditTriggers)
         self.preview_table.setAlternatingRowColors(True)
         self.preview_table.setWordWrap(True)
         self.preview_table.verticalHeader().setSectionResizeMode(QHeaderView.ResizeToContents)
-        layout.addWidget(self.preview_table, 1)
+        right_layout.addWidget(self.preview_table, 1)
+
+        # ── 左右分栏 ──
+        splitter = QSplitter(Qt.Horizontal)
+        splitter.setChildrenCollapsible(False)
+        splitter.addWidget(self._config_widget)
+        splitter.addWidget(right_panel)
+        splitter.setSizes([400, 600])  # 初始宽度：左侧400px，右侧600px
+        layout.addWidget(splitter, 1)
 
     # ── 文件加载 ──
 
