@@ -198,8 +198,6 @@ class SampleTool(QWidget):
             mode_row.addWidget(rb)
         self.subj_mode_group.button(0).setChecked(True)
         self.subj_mode_group.idClicked.connect(self._on_subj_mode_changed)
-        self.subj_input.setVisible(False)   # 默认全科目，隐藏输入框
-        self.label_subj_preview.setVisible(False)
         mode_row.addStretch()
         subj_layout.addLayout(mode_row)
 
@@ -210,6 +208,8 @@ class SampleTool(QWidget):
         )
         self.subj_input.textChanged.connect(self._on_subj_input_changed)
         subj_layout.addWidget(self.subj_input)
+        # 默认全科目（第 0 个单选），隐藏输入框
+        self.subj_input.setVisible(False)
 
         # 防抖计时器（300ms 后触发过滤预览）
         self._subj_debounce = QTimer()
