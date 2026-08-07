@@ -16,6 +16,7 @@ from core.theme import ThemeMode, theme_manager
 from ui.rename_tool import RenameTool
 from ui.link_tool import LinkTool
 from ui.journal_tool import JournalTool
+from ui.ali_journal_tool import AliCounterpartTool
 from ui.bankflow_tool import BankflowTool
 from ui.sample_tool import SampleTool
 
@@ -42,9 +43,9 @@ class MainWindow(QMainWindow):
         self._tools = [
             {"name": "批量修改文件名", "icon": "📝", "widget": RenameTool},
             {"name": "序时帐处理", "icon": "📋", "widget": JournalTool},
+            {"name": "阿里对方科目", "icon": "🔀", "widget": AliCounterpartTool},
             {"name": "凭证抽查", "icon": "🎯", "widget": SampleTool},
             {"name": "多表汇总合并", "icon": "📊", "widget": None},
-            {"name": "多簿汇总合并", "icon": "📚", "widget": None},
             {"name": "银行流水核对", "icon": "🏦", "widget": BankflowTool},
             {"name": "外部链接提取替换", "icon": "🔗", "widget": LinkTool},
         ]

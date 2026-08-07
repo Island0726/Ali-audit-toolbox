@@ -105,4 +105,4 @@ def _read_raw(file_path: str, **kwargs) -> pd.DataFrame:
             except UnicodeDecodeError:
                 continue
         return pd.read_csv(file_path, dtype=str, **kwargs)
-    return pd.read_excel(file_path, sheet_name=sheet_name, dtype=str, **kwargs)
+    return pd.read_excel(file_path, sheet_name=sheet_name, dtype=str, **kwargs) if sheet_name else pd.read_excel(file_path, dtype=str, **kwargs)
