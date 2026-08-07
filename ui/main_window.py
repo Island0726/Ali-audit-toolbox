@@ -6,7 +6,7 @@ import os
 from PySide6.QtWidgets import (
     QMainWindow, QWidget, QHBoxLayout, QVBoxLayout, QListWidget,
     QListWidgetItem, QStackedWidget, QStatusBar, QLabel, QFrame,
-    QComboBox, QToolBar, QSizePolicy, QScrollArea, QApplication,
+    QComboBox, QToolBar, QSizePolicy, QScrollArea,
 )
 from PySide6.QtCore import Qt, QSize, QObject, QEvent
 from PySide6.QtGui import QDragEnterEvent, QDropEvent
@@ -58,9 +58,6 @@ class MainWindow(QMainWindow):
         self._setup_theme_toolbar()
         theme_manager.on_change(self._on_theme_changed)
         theme_manager.apply(ThemeMode.AUTO)
-
-        # 禁用 QComboBox 滚轮响应（防止列映射被误触滚动改变）
-        self._install_combo_wheel_block()
 
     # ── UI 构建 ──
 
@@ -246,18 +243,24 @@ class MainWindow(QMainWindow):
     def _on_status_message(self, message: str) -> None:
         self.status_bar.showMessage(message)
 
-    # ── QComboBox 滚轮禁用 ──
 
-    def _install_combo_wheel_block(self) -> None:
-        """全局：阻止 QComboBox 响应鼠标滚轮，防止误触改变映射"""
-        QApplication.instance().installEventFilter(_ComboWheelBlocker())
+class NoWheelComboBox(QComboBox):
+    """禁用滚轮的 QComboBox — 收合状态下滚轮不会改变选中项"""
+    def wheelEvent(self, event):
+        if not self.view().isVisible():
+            return  # 吞掉滚轮
+        super().wheelEvent(event)
 
 
-class _ComboWheelBlocker(QObject):
-    """事件过滤器：QComboBox 收合状态下滚轮不改变选择"""
-    def eventFilter(self, obj, event):
-        from PySide6.QtWidgets import QComboBox
-        if isinstance(obj, QComboBox) and event.type() == QEvent.Wheel:
-            if not obj.view().isVisible():
-                return True
-        return super().eventFilter(obj, event)
+# ── 全局替换 QComboBox: QApplication 创建后自动将所有 QComboBox 替换为 NoWheelComboBox ──
+
+def install_no_wheel_combos(app):
+    """在 app 上安装工厂，使所有新建的 QComboBox 都变成 NoWheelComboBox"""
+    # 使用事件过滤器方案（兼容所有已创建的 QComboBox）
+    class Filter(QObject):
+        def eventFilter(self, obj, event):
+            if isinstance(obj, QComboBox) and event.type() == 31:
+                if not obj.view().isVisible():
+                    return True
+            return False
+    app.installEventFilter(Filter())
