@@ -516,9 +516,12 @@ class JournalEngine:
             key_cols.insert(0, mapping.voucher_type)
 
         df_temp = df.copy()
-        df_temp["__key__"] = (
-            df_temp[key_cols].fillna("").astype(str).agg("|".join, axis=1)
-        )
+        keys = df_temp[key_cols].fillna("").astype(str).agg("|".join, axis=1)
+        # 防御：部分 pandas 版本 agg 可能返回 DataFrame
+        if isinstance(keys, pd.DataFrame):
+            keys = keys.iloc[:, 0]
+            keys = pd.Series(keys.values.flatten(), index=df_temp.index)
+        df_temp["__key__"] = keys
         if mapping.debit:
             df_temp["__debit__"] = (
                 pd.to_numeric(df_temp[mapping.debit], errors="coerce").fillna(0)

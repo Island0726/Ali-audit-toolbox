@@ -607,6 +607,12 @@ class SampleTool(QWidget):
                 else:
                     df = pd.read_csv(path, header=hr, dtype=str)
             df = df.dropna(how="all").dropna(axis=1, how="all")
+            # 处理多级表头
+            if isinstance(df.columns, pd.MultiIndex):
+                df.columns = [
+                    " / ".join(str(c) for c in col).strip(" /")
+                    for col in df.columns
+                ]
             df.columns = [str(c).strip() for c in df.columns]
             return df
         elif src["type"] == "db":
