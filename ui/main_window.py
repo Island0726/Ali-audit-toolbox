@@ -6,9 +6,9 @@ import os
 from PySide6.QtWidgets import (
     QMainWindow, QWidget, QHBoxLayout, QVBoxLayout, QListWidget,
     QListWidgetItem, QStackedWidget, QStatusBar, QLabel, QFrame,
-    QComboBox, QToolBar, QSizePolicy, QScrollArea,
+    QComboBox, QToolBar, QSizePolicy, QScrollArea, QApplication,
 )
-from PySide6.QtCore import Qt, QSize
+from PySide6.QtCore import Qt, QSize, QObject, QEvent
 from PySide6.QtGui import QDragEnterEvent, QDropEvent
 
 from core.theme import ThemeMode, theme_manager
@@ -58,6 +58,9 @@ class MainWindow(QMainWindow):
         self._setup_theme_toolbar()
         theme_manager.on_change(self._on_theme_changed)
         theme_manager.apply(ThemeMode.AUTO)
+
+        # 禁用 QComboBox 滚轮响应（防止列映射被误触滚动改变）
+        self._install_combo_wheel_block()
 
     # ── UI 构建 ──
 
@@ -242,3 +245,19 @@ class MainWindow(QMainWindow):
 
     def _on_status_message(self, message: str) -> None:
         self.status_bar.showMessage(message)
+
+    # ── QComboBox 滚轮禁用 ──
+
+    def _install_combo_wheel_block(self) -> None:
+        """全局：阻止 QComboBox 响应鼠标滚轮，防止误触改变映射"""
+        QApplication.instance().installEventFilter(_ComboWheelBlocker())
+
+
+class _ComboWheelBlocker(QObject):
+    """事件过滤器：QComboBox 收合状态下滚轮不改变选择"""
+    def eventFilter(self, obj, event):
+        from PySide6.QtWidgets import QComboBox
+        if isinstance(obj, QComboBox) and event.type() == QEvent.Wheel:
+            if not obj.view().isVisible():
+                return True
+        return super().eventFilter(obj, event)
