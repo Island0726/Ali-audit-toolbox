@@ -702,8 +702,8 @@ class SampleTool(QWidget):
                 else:
                     text = str(val)
                 item = QTableWidgetItem(text)
-                c = QColor(0, 0, 0) if theme_manager.current_effective() != ThemeMode.DARK else QColor("#f0f0f0")
-                item.setForeground(c)
+                color = QColor(0, 0, 0) if theme_manager.current_effective() != ThemeMode.DARK else QColor("#f0f0f0")
+                item.setForeground(color)
                 f = item.font()
                 f.setBold(True)
                 item.setFont(f)
