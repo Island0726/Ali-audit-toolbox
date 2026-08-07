@@ -91,7 +91,7 @@ class LinkTool(QWidget):
         self.btn_scan.setEnabled(False)
         self.btn_scan.setStyleSheet("""
             QPushButton:enabled {
-                background-color: #34C759; color: white; font-weight: bold;
+                background-color: #2d6a4f; color: white; font-weight: bold;
                 border-radius: 6px;
             }
             QPushButton:disabled {
@@ -132,7 +132,7 @@ class LinkTool(QWidget):
         self.btn_execute.setEnabled(False)
         self.btn_execute.setStyleSheet("""
             QPushButton:enabled {
-                background-color: #34C759; color: white; font-weight: bold;
+                background-color: #2d6a4f; color: white; font-weight: bold;
                 border-radius: 6px;
             }
             QPushButton:disabled {

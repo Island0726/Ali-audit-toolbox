@@ -30,7 +30,7 @@ LIGHT_PALETTE = {
     "Text": "#1d1d1f",
     "Button": "#f5f5f7",
     "ButtonText": "#1d1d1f",
-    "Highlight": "#34C759",
+    "Highlight": "#2d6a4f",
     "HighlightedText": "#ffffff",
     "ToolTipBase": "#fff8dc",
     "ToolTipText": "#1d1d1f",
@@ -46,7 +46,7 @@ DARK_PALETTE = {
     "Text": "#e6e6e6",
     "Button": "#3a3a3a",
     "ButtonText": "#e6e6e6",
-    "Highlight": "#30d158",
+    "Highlight": "#40916c",
     "HighlightedText": "#ffffff",
     "ToolTipBase": "#3a3a3a",
     "ToolTipText": "#e6e6e6",
@@ -174,10 +174,12 @@ def get_stylesheet(palette_dict: dict[str, str], combo_dark: bool = False) -> st
             padding: 6px 16px;
         }}
         QPushButton:hover {{
-            background-color: {palette_dict["AlternateBase"]};
+            background-color: {hl};
+            color: {hl_text};
         }}
         QPushButton:pressed {{
-            background-color: {border};
+            background-color: {hl};
+            opacity: 0.8;
         }}
 
         QLabel {{

@@ -148,7 +148,7 @@ class BankflowTool(QWidget):
         self.btn_run.clicked.connect(self._on_run)
         self.btn_run.setStyleSheet("""
             QPushButton:enabled {
-                background-color: #34C759; color: white; font-weight: bold;
+                background-color: #2d6a4f; color: white; font-weight: bold;
                 border-radius: 6px;
             }
             QPushButton:disabled {
