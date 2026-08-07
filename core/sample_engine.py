@@ -19,10 +19,12 @@ import pandas as pd
 @dataclass
 class SubjectFilter:
     """科目过滤器基类"""
-    mode: str = ""   # "specific" | "toplevel" | "fuzzy"
+    mode: str = ""   # "all" | "specific" | "toplevel" | "fuzzy"
 
     def apply(self, df: pd.DataFrame, code_col: str, name_col: str) -> pd.Series:
         """返回布尔 Series，True 表示该行通过过滤"""
+        if self.mode == "all":
+            return pd.Series([True] * len(df), index=df.index)
         raise NotImplementedError
 
     @staticmethod
@@ -90,6 +92,8 @@ class FuzzyFilter(SubjectFilter):
 
 def build_subject_filter(mode: str, value: str) -> SubjectFilter:
     """根据 UI 选择构建过滤器"""
+    if mode == "all":
+        return SubjectFilter(mode="all")
     tokens = SubjectFilter._split_tokens(value)
     if mode == "specific":
         return SpecificFilter(tokens)
@@ -186,6 +190,35 @@ class MaxCountRule(SampleRule):
         return df_sorted.head(n).copy()
 
 
+class ExtremeRule(SampleRule):
+    """两端抽样：金额绝对值最大N笔 + 最小N笔，剩余按比例/指定补抽"""
+    def __init__(self, top_n: int, bottom_n: int, fill_mode: str, fill_value: float):
+        super().__init__(mode="extreme")
+        self.top_n = int(top_n)
+        self.bottom_n = int(bottom_n)
+        self.fill_mode = fill_mode  # "ratio" | "count"
+        self.fill_value = float(fill_value)
+
+    def sample(self, df: pd.DataFrame, amount_col: str) -> pd.DataFrame:
+        df_sorted = df.sort_values(amount_col, key=abs, ascending=False)
+        top = df_sorted.head(self.top_n)
+        bottom = df_sorted.tail(self.bottom_n)
+        mandatory_ids = set(top.index) | set(bottom.index)
+        remaining = df[~df.index.isin(mandatory_ids)]
+        if remaining.empty:
+            return pd.concat([top, bottom]).drop_duplicates()
+
+        if self.fill_mode == "ratio":
+            n_extra = int(round(len(remaining) * self.fill_value))
+        else:
+            n_extra = int(self.fill_value)
+        n_extra = max(0, min(n_extra, len(remaining)))
+        if n_extra == 0:
+            return pd.concat([top, bottom]).drop_duplicates()
+        extra = remaining.sample(n=n_extra, random_state=42)
+        return pd.concat([top, bottom, extra], ignore_index=True)
+
+
 class FullRule(SampleRule):
     """全量（不抽样）"""
     def __init__(self):
@@ -193,10 +226,6 @@ class FullRule(SampleRule):
 
     def sample(self, df: pd.DataFrame, amount_col: str) -> pd.DataFrame:
         return df.copy()
-
-
-# 最小N笔 = 同最大N笔（按金额降序取前N），语义不同但实现相同
-MinCountRule = MaxCountRule
 
 
 def build_sample_rule(mode: str, params: dict) -> SampleRule:
@@ -213,10 +242,13 @@ def build_sample_rule(mode: str, params: dict) -> SampleRule:
             percentage=params.get("percentage", 0.05),
             min_count=params.get("min_count", 1),
         )
-    if mode == "max_count":
-        return MaxCountRule(max_count=params.get("max_count", 100))
-    if mode == "min_count":
-        return MaxCountRule(max_count=params.get("min_count", 30))
+    if mode == "extreme":
+        return ExtremeRule(
+            top_n=params.get("top_n", 10),
+            bottom_n=params.get("bottom_n", 5),
+            fill_mode=params.get("fill_mode", "ratio"),
+            fill_value=params.get("fill_value", 0.1),
+        )
     if mode == "full":
         return FullRule()
     return SampleRule(mode=mode)

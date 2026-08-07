@@ -7,7 +7,7 @@ import pandas as pd
 from core.sample_engine import (
     SubjectFilter, SpecificFilter, TopLevelFilter, FuzzyFilter,
     build_subject_filter, SampleRule, AmountRule, DateRule, RatioRule,
-    MaxCountRule, FullRule,
+    MaxCountRule, ExtremeRule, FullRule,
     build_sample_rule, SampleConfig, execute_sampling,
 )
 
@@ -147,6 +147,28 @@ class TestSampleRules:
         rule = MaxCountRule(max_count=0)
         result = rule.sample(sample_df, "借方金额")
         assert len(result) == 0
+
+    def test_extreme_rule(self, sample_df):
+        """两端抽样：取最大的1笔+最小的1笔，剩余按比例补抽"""
+        rule = ExtremeRule(top_n=1, bottom_n=1, fill_mode="ratio", fill_value=0.5)
+        result = rule.sample(sample_df, "借方金额")
+        # 最大1(200000) + 最小1(100) + 剩余3笔中50%≈1-2笔 = 3-4
+        assert 3 <= len(result) <= 4
+        # 必须包含最大和最小
+        assert result["借方金额"].abs().max() == 200000
+        assert result["借方金额"].abs().min() == 100
+
+    def test_extreme_rule_fill_count(self, sample_df):
+        """两端抽样 + 剩余按指定笔数补抽"""
+        rule = ExtremeRule(top_n=1, bottom_n=1, fill_mode="count", fill_value=1)
+        result = rule.sample(sample_df, "借方金额")
+        assert len(result) == 3  # 1大 + 1小 + 1补
+
+    def test_extreme_rule_fill_zero(self, sample_df):
+        """两端抽样 + 不补抽"""
+        rule = ExtremeRule(top_n=1, bottom_n=1, fill_mode="count", fill_value=0)
+        result = rule.sample(sample_df, "借方金额")
+        assert len(result) <= 2  # 可能去重后只有1-2
 
 
 class TestBuildHelpers:

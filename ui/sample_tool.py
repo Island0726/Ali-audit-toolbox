@@ -149,11 +149,12 @@ class SampleTool(QWidget):
         # 模式选择
         mode_row = QHBoxLayout()
         self.subj_mode_group = QButtonGroup()
-        for mode_id, label in [("specific", "指定代码/名称"),
+        for mode_id, label in [("all", "全科目"),
+                                  ("specific", "指定代码/名称"),
                                   ("toplevel", "一级科目"),
                                   ("fuzzy", "模糊匹配")]:
             rb = QRadioButton(label)
-            self.subj_mode_group.addButton(rb, ["specific", "toplevel", "fuzzy"].index(mode_id))
+            self.subj_mode_group.addButton(rb, ["all", "specific", "toplevel", "fuzzy"].index(mode_id))
             mode_row.addWidget(rb)
         self.subj_mode_group.button(0).setChecked(True)
         mode_row.addStretch()
@@ -188,11 +189,10 @@ class SampleTool(QWidget):
         for mode_id, label in [("amount", "按金额"),
                                   ("date", "按日期"),
                                   ("ratio", "按比例"),
-                                  ("max_count", "最大N笔"),
-                                  ("min_count", "最小N笔"),
+                                  ("extreme", "两端抽样"),
                                   ("full", "全量")]:
             rb = QRadioButton(label)
-            self.rule_mode_group.addButton(rb, ["amount", "date", "ratio", "max_count", "min_count", "full"].index(mode_id))
+            self.rule_mode_group.addButton(rb, ["amount", "date", "ratio", "extreme", "full"].index(mode_id))
             rule_mode_row.addWidget(rb)
         self.rule_mode_group.button(0).setChecked(True)
         rule_mode_row.addStretch()
@@ -226,21 +226,31 @@ class SampleTool(QWidget):
         ratio_layout.addRow("最少笔数:", self.ratio_min)
         self.rule_params_stack.addWidget(ratio_widget)
 
-        # 最大N笔 (idx 3)
-        max_count_widget = QWidget()
-        max_count_layout = QFormLayout(max_count_widget)
-        self.max_count_n = QLineEdit("100")
-        max_count_layout.addRow("最多笔数:", self.max_count_n)
-        self.rule_params_stack.addWidget(max_count_widget)
+        # 两端抽样 (idx 3)
+        extreme_widget = QWidget()
+        extreme_layout = QFormLayout(extreme_widget)
+        self.extreme_top = QLineEdit("10")
+        self.extreme_bottom = QLineEdit("5")
+        self.extreme_fill_pct = QLineEdit("10")
+        self.extreme_fill_cnt = QLineEdit("20")
+        self.extreme_fill_mode = QButtonGroup()
+        self.rb_fill_ratio = QRadioButton("按比例 %")
+        self.rb_fill_count = QRadioButton("按指定笔数")
+        self.extreme_fill_mode.addButton(self.rb_fill_ratio, 0)
+        self.extreme_fill_mode.addButton(self.rb_fill_count, 1)
+        self.rb_fill_ratio.setChecked(True)
+        fill_row = QHBoxLayout()
+        fill_row.addWidget(self.rb_fill_ratio)
+        fill_row.addWidget(self.extreme_fill_pct)
+        fill_row.addWidget(self.rb_fill_count)
+        fill_row.addWidget(self.extreme_fill_cnt)
+        fill_row.addStretch()
+        extreme_layout.addRow("最大N笔:", self.extreme_top)
+        extreme_layout.addRow("最小N笔:", self.extreme_bottom)
+        extreme_layout.addRow("剩余:", fill_row)
+        self.rule_params_stack.addWidget(extreme_widget)
 
-        # 最小N笔 (idx 4)
-        min_count_widget = QWidget()
-        min_count_layout = QFormLayout(min_count_widget)
-        self.min_count_n = QLineEdit("30")
-        min_count_layout.addRow("最少笔数:", self.min_count_n)
-        self.rule_params_stack.addWidget(min_count_widget)
-
-        # 全量 (idx 5)
+        # 全量 (idx 4)
         full_widget = QWidget()
         self.rule_params_stack.addWidget(full_widget)
 
@@ -480,9 +490,11 @@ class SampleTool(QWidget):
         if self._df is None:
             return
         mode_id = self.subj_mode_group.checkedId()
-        mode_map = {0: "specific", 1: "toplevel", 2: "fuzzy"}
+        mode_map = {0: "all", 1: "specific", 2: "toplevel", 3: "fuzzy"}
         mode = mode_map[mode_id]
-        try:
+        if mode == "all":
+            self.label_subj_preview.setText("全科目，不进行科目过滤")
+            return
             f = build_subject_filter(mode, self.subj_input.text())
             code_col = self.mappers["科目代码列"].currentText()
             name_col = self.mappers["科目名称列"].currentText()
@@ -510,14 +522,17 @@ class SampleTool(QWidget):
 
         # 构建科目过滤
         mode_id = self.subj_mode_group.checkedId()
-        mode_map = {0: "specific", 1: "toplevel", 2: "fuzzy"}
+        mode_map = {0: "all", 1: "specific", 2: "toplevel", 3: "fuzzy"}
         mode = mode_map[mode_id]
-        subj_filter = build_subject_filter(mode, self.subj_input.text())
+        if mode == "all":
+            subj_filter = SubjectFilter(mode="all")
+        else:
+            subj_filter = build_subject_filter(mode, self.subj_input.text())
 
         # 构建抽样规则
         rule_mode_id = self.rule_mode_group.checkedId()
         rule_mode_map = {0: "amount", 1: "date", 2: "ratio",
-                          3: "max_count", 4: "min_count", 5: "full"}
+                          3: "extreme", 4: "full"}
         rule_mode = rule_mode_map[rule_mode_id]
 
         try:
@@ -533,10 +548,19 @@ class SampleTool(QWidget):
                     "percentage": float(self.ratio_pct.text() or 0) / 100.0,
                     "min_count": int(self.ratio_min.text() or 1),
                 }
-            elif rule_mode == "max_count":
-                params = {"max_count": int(self.max_count_n.text() or 100)}
-            elif rule_mode == "min_count":
-                params = {"min_count": int(self.min_count_n.text() or 30)}
+            elif rule_mode == "extreme":
+                fill_mode = "ratio" if self.rb_fill_ratio.isChecked() else "count"
+                fill_val = (
+                    float(self.extreme_fill_pct.text() or 0) / 100.0
+                    if fill_mode == "ratio"
+                    else int(self.extreme_fill_cnt.text() or 0)
+                )
+                params = {
+                    "top_n": int(self.extreme_top.text() or 10),
+                    "bottom_n": int(self.extreme_bottom.text() or 5),
+                    "fill_mode": fill_mode,
+                    "fill_value": fill_val,
+                }
             else:
                 params = {}
             sample_rule = build_sample_rule(rule_mode, params)
