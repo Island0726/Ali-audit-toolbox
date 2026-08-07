@@ -13,6 +13,7 @@ from PySide6.QtCore import Qt, Signal, QTimer, QSettings
 
 from core.sample_engine import (
     build_subject_filter, build_sample_rule, SampleConfig, execute_sampling,
+    SubjectFilter,
 )
 from core.journal_engine import JournalEngine
 from core.utils import smart_header_row, find_best_sheet
