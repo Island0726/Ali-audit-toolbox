@@ -6,7 +6,7 @@ import os
 from PySide6.QtWidgets import (
     QMainWindow, QWidget, QHBoxLayout, QVBoxLayout, QListWidget,
     QListWidgetItem, QStackedWidget, QStatusBar, QLabel, QFrame,
-    QComboBox, QToolBar, QSizePolicy,
+    QComboBox, QToolBar, QSizePolicy, QScrollArea,
 )
 from PySide6.QtCore import Qt, QSize
 from PySide6.QtGui import QDragEnterEvent, QDropEvent
@@ -113,7 +113,13 @@ class MainWindow(QMainWindow):
                 placeholder.setObjectName("placeholder")
                 self.stack.addWidget(placeholder)
 
-        layout.addWidget(self.stack, 1)
+        # 用滚动区域包裹，内容多时自动出滚动条
+        scroll = QScrollArea()
+        scroll.setWidgetResizable(True)
+        scroll.setWidget(self.stack)
+        scroll.setFrameShape(QFrame.NoFrame)
+
+        layout.addWidget(scroll, 1)
         outer.addLayout(layout)
 
         # 状态栏
@@ -167,6 +173,7 @@ class MainWindow(QMainWindow):
                 QLabel { color: #e6e6e6; }
             """)
             self.stack.setStyleSheet("background-color: #1e1e1e;")
+            self.stack.parentWidget().setStyleSheet("QScrollArea { border: none; }")
         else:
             self.sidebar_list.parentWidget().setStyleSheet("""
                 QFrame#sidebar {
