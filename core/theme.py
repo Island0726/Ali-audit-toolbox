@@ -24,10 +24,10 @@ class ThemeMode(Enum):
 
 LIGHT_PALETTE = {
     "Window": "#ffffff",
-    "WindowText": "#1d1d1f",
+    "WindowText": "#000000",
     "Base": "#ffffff",
     "AlternateBase": "#f5f5f7",
-    "Text": "#1d1d1f",
+    "Text": "#000000",
     "Button": "#f5f5f7",
     "ButtonText": "#1d1d1f",
     "Highlight": "#2d6a4f",
@@ -313,10 +313,10 @@ theme_manager = ThemeManager()
 
 
 def get_text_color() -> QColor:
-    """返回当前主题下的主文字颜色（亮→深色，暗→浅色）"""
+    """返回当前主题下的主文字颜色（亮→纯黑，暗→浅白）"""
     if theme_manager.current_effective() == ThemeMode.DARK:
         return QColor("#e6e6e6")
-    return QColor("#1d1d1f")
+    return QColor("#000000")
 
 
 def get_subtle_color() -> QColor:

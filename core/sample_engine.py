@@ -191,15 +191,32 @@ class MaxCountRule(SampleRule):
 
 
 class ExtremeRule(SampleRule):
-    """两端抽样：金额绝对值最大N笔 + 最小N笔，剩余按比例/指定补抽"""
-    def __init__(self, top_n: int, bottom_n: int, fill_mode: str, fill_value: float):
+    """两端抽样：金额绝对值最大N笔 + 最小N笔，剩余按比例/指定补抽
+
+    当指定 group_col 时，按该列分组，每组独立应用两端抽样。
+    """
+    def __init__(self, top_n: int, bottom_n: int, fill_mode: str, fill_value: float,
+                 group_col: str = ""):
         super().__init__(mode="extreme")
         self.top_n = int(top_n)
         self.bottom_n = int(bottom_n)
-        self.fill_mode = fill_mode  # "ratio" | "count"
+        self.fill_mode = fill_mode
         self.fill_value = float(fill_value)
+        self.group_col = group_col
 
     def sample(self, df: pd.DataFrame, amount_col: str) -> pd.DataFrame:
+        if self.group_col and self.group_col in df.columns:
+            results = []
+            for _, group in df.groupby(self.group_col):
+                results.append(self._sample_one(group, amount_col))
+            if not results:
+                return df.iloc[0:0]
+            return pd.concat(results, ignore_index=True)
+        return self._sample_one(df, amount_col)
+
+    def _sample_one(self, df: pd.DataFrame, amount_col: str) -> pd.DataFrame:
+        if df.empty:
+            return df
         df_sorted = df.sort_values(amount_col, key=abs, ascending=False)
         top = df_sorted.head(self.top_n)
         bottom = df_sorted.tail(self.bottom_n)
@@ -228,6 +245,17 @@ class FullRule(SampleRule):
         return df.copy()
 
 
+def _first_level_code(code: str) -> str:
+    """从科目代码提取一级代码（分隔符取首段，纯数字取前4位）"""
+    code = str(code).strip()
+    for sep in [".", "-", "/", "_"]:
+        if sep in code:
+            return code.split(sep)[0]
+    if code and code.isdigit() and len(code) >= 4:
+        return code[:4]
+    return code
+
+
 def build_sample_rule(mode: str, params: dict) -> SampleRule:
     """根据 UI 选择构建抽样规则"""
     if mode == "amount":
@@ -248,6 +276,7 @@ def build_sample_rule(mode: str, params: dict) -> SampleRule:
             bottom_n=params.get("bottom_n", 5),
             fill_mode=params.get("fill_mode", "ratio"),
             fill_value=params.get("fill_value", 0.1),
+            group_col=params.get("group_col", ""),
         )
     if mode == "full":
         return FullRule()
@@ -300,6 +329,13 @@ def execute_sampling(
         df, config.account_code_col, config.account_name_col
     )
     filtered = df[mask].copy()
+
+    # 3b. 全科目 + 两端抽样：计算一级科目用于分组
+    if (config.subject_filter.mode == "all"
+            and isinstance(config.sample_rule, ExtremeRule)
+            and config.account_code_col):
+        filtered["__一级__"] = filtered[config.account_code_col].apply(_first_level_code)
+        config.sample_rule.group_col = "__一级__"
 
     # 4. 抽样
     sampled = config.sample_rule.sample(filtered, "__净额__")
