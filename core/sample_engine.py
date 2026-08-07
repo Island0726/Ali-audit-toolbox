@@ -303,6 +303,7 @@ def execute_sampling(
 
     # 4. 抽样
     sampled = config.sample_rule.sample(filtered, "__净额__")
+    sampled = sampled.reset_index(drop=True)  # 重置索引，避免不再连续导致对方科目计算越界
 
     # 5. 计算对方科目（复用 journal_engine 逻辑）
     from core.journal_engine import ColumnMapping
