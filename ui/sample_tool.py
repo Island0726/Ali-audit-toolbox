@@ -7,7 +7,7 @@ from PySide6.QtWidgets import (
     QWidget, QVBoxLayout, QHBoxLayout, QLabel, QLineEdit, QPushButton,
     QTableWidget, QTableWidgetItem, QHeaderView, QFileDialog, QMessageBox,
     QGroupBox, QComboBox, QFormLayout, QRadioButton, QButtonGroup,
-    QTextEdit, QStackedWidget, QGridLayout,
+    QCheckBox, QTextEdit, QStackedWidget, QGridLayout,
 )
 from PySide6.QtCore import Qt, Signal, QTimer, QSettings
 
@@ -19,6 +19,27 @@ from core.utils import smart_header_row, find_best_sheet
 from core.sheet_selector import SheetSelector
 from core.theme import get_text_color
 from core.db_connector import DBConfig, DBConnector
+
+
+class SecurePasswordEdit(QLineEdit):
+    """密码输入框：密码不可复制、不可查看"""
+    def __init__(self, parent=None):
+        super().__init__(parent)
+        self.setEchoMode(QLineEdit.Password)
+
+    def contextMenuEvent(self, event):
+        pass  # 禁用右键菜单（阻止复制）
+
+    def keyPressEvent(self, event):
+        from PySide6.QtGui import QKeyEvent
+        from PySide6.QtCore import QEvent
+        # 阻止 Ctrl+C 复制
+        if event.matches(QKeyEvent.Copy):
+            return
+        # 阻止 Ctrl+A 全选
+        if event.matches(QKeyEvent.SelectAll):
+            return
+        super().keyPressEvent(event)
 
 
 class SampleTool(QWidget):
@@ -92,8 +113,9 @@ class SampleTool(QWidget):
         self.db_port = QLineEdit("3306")
         self.db_port.setFixedWidth(60)
         self.db_user = QLineEdit("root")
-        self.db_password = QLineEdit("")
-        self.db_password.setEchoMode(QLineEdit.Password)
+        self.db_password = SecurePasswordEdit()
+        self.db_save_pwd = QCheckBox("保存密码")
+        self.db_save_pwd.setToolTip("密码明文保存在本地配置中")
         self.db_database = QLineEdit("")
         self.db_database.setPlaceholderText("输入数据库名后点 [连接]")
         self.db_table = QComboBox()
@@ -116,6 +138,7 @@ class SampleTool(QWidget):
         db_page_layout.addWidget(self.db_user, 1, 1)
         db_page_layout.addWidget(QLabel("密码:"), 1, 2)
         db_page_layout.addWidget(self.db_password, 1, 3)
+        db_page_layout.addWidget(self.db_save_pwd, 1, 4)
         db_page_layout.addWidget(QLabel("数据库:"), 2, 0)
         db_page_layout.addWidget(self.db_database, 2, 1)
         db_page_layout.addWidget(self.btn_db_test, 2, 2, 1, -1)
@@ -311,13 +334,28 @@ class SampleTool(QWidget):
         self.db_user.setText(s.value("db_user", "root"))
         self.db_database.setText(s.value("db_database", ""))
         self.db_where.setText(s.value("db_where", ""))
-        # 密码不持久化（安全考虑），如需可取消下行注释
-        # self.db_password.setText(s.value("db_password", ""))
+        # 密码：仅当用户选择保存时才恢复
+        save_pwd = s.value("db_save_pwd", "false")
+        self.db_save_pwd.setChecked(save_pwd == "true")
+        if save_pwd == "true":
+            self.db_password.setText(s.value("db_password", ""))
 
     def _save_db_config(self) -> None:
         """保存当前数据库连接信息到 QSettings"""
         s = self._settings
         s.setValue("db_host", self.db_host.text().strip())
+        s.setValue("db_port", self.db_port.text().strip())
+        s.setValue("db_user", self.db_user.text().strip())
+        s.setValue("db_database", self.db_database.text().strip())
+        s.setValue("db_where", self.db_where.text().strip())
+        s.setValue("db_table", self.db_table.currentText())
+        # 密码：仅在用户勾选「保存密码」时持久化
+        if self.db_save_pwd.isChecked():
+            s.setValue("db_password", self.db_password.text())
+            s.setValue("db_save_pwd", "true")
+        else:
+            s.remove("db_password")
+            s.setValue("db_save_pwd", "false")
         s.setValue("db_port", self.db_port.text().strip())
         s.setValue("db_user", self.db_user.text().strip())
         s.setValue("db_database", self.db_database.text().strip())
