@@ -120,9 +120,29 @@ class SampleTool(QWidget):
         self.db_where.setPlaceholderText("可选: WHERE 过滤条件（如 date >= '2025-01-01'）")
         self.btn_db_test = QPushButton("测试连接")
         self.btn_db_test.clicked.connect(self._on_db_test)
+        self.btn_db_test.setStyleSheet("""
+            QPushButton:enabled {
+                background-color: #2d6a4f; color: white; font-weight: bold;
+                border-radius: 4px; padding: 6px 16px;
+            }
+            QPushButton:disabled {
+                background-color: #ccc; color: #888;
+                border-radius: 4px; padding: 6px 16px;
+            }
+        """)
         self.btn_db_load = QPushButton("连接并加载")
         self.btn_db_load.clicked.connect(self._on_db_load)
         self.btn_db_load.setEnabled(False)
+        self.btn_db_load.setStyleSheet("""
+            QPushButton:enabled {
+                background-color: #2d6a4f; color: white; font-weight: bold;
+                border-radius: 4px; padding: 6px 16px;
+            }
+            QPushButton:disabled {
+                background-color: #ccc; color: #888;
+                border-radius: 4px; padding: 6px 16px;
+            }
+        """)
         self.label_db_status = QLabel("")
         self.label_db_status.setStyleSheet("color: gray;")
 
