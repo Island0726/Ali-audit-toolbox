@@ -424,21 +424,13 @@ class SampleTool(QWidget):
             sql = f"SELECT * FROM `{table}`"
             if where:
                 sql += f" WHERE {where}"
-            sql += " LIMIT 100"
             df = self._db_conn.query(sql)
             if df.empty:
                 QMessageBox.warning(self, "提示", "查询结果为空")
                 return
             self._df = df
             self.file_path.setText(f"{self.db_database.text()}.{table}")
-            self.label_file.setText(f"预览 {len(df)} 行")
-
-            # 保存全量加载参数
-            self._full_source = {
-                "type": "db",
-                "table": table,
-                "where": where,
-            }
+            self.label_file.setText(f"已加载 {len(df)} 行")
 
             self._populate_column_combos(df)
             self._auto_map_columns(df)
@@ -477,25 +469,23 @@ class SampleTool(QWidget):
         self.load_file(path, sheet=sheet)
 
     def load_file(self, path: str, sheet: str | None = None) -> None:
-        """加载序时帐预览（100 行），完整数据在执行抽样式载入"""
+        """加载序时帐文件"""
         header_row = smart_header_row(path, sheet_name=sheet)
         try:
             if path.lower().endswith(('.xlsx', '.xls')):
                 if sheet:
-                    df = pd.read_excel(path, sheet_name=sheet, header=header_row,
-                                        dtype=str, nrows=100)
+                    df = pd.read_excel(path, sheet_name=sheet, header=header_row, dtype=str)
                 else:
-                    df = pd.read_excel(path, header=header_row, dtype=str, nrows=100)
+                    df = pd.read_excel(path, header=header_row, dtype=str)
             else:
                 for enc in ["utf-8", "gbk", "gb18030", "utf-8-sig"]:
                     try:
-                        df = pd.read_csv(path, header=header_row, dtype=str,
-                                         encoding=enc, nrows=100)
+                        df = pd.read_csv(path, header=header_row, dtype=str, encoding=enc)
                         break
                     except UnicodeDecodeError:
                         continue
                 else:
-                    df = pd.read_csv(path, header=header_row, dtype=str, nrows=100)
+                    df = pd.read_csv(path, header=header_row, dtype=str)
             df = df.dropna(how="all").dropna(axis=1, how="all")
             df.columns = [str(c).strip() for c in df.columns]
         except Exception as e:
@@ -510,21 +500,13 @@ class SampleTool(QWidget):
         self.file_path.setText(path)
         sheet_text = f" | sheet: {sheet}" if sheet else ""
         self.label_file.setText(
-            f"预览 {len(df)} 行 | 表头: 第 {header_row + 1} 行{sheet_text}"
+            f"已加载 {len(df)} 行 | 表头: 第 {header_row + 1} 行{sheet_text}"
         )
-
-        # 保存全量加载参数
-        self._full_source = {
-            "type": "file",
-            "path": path,
-            "sheet": sheet,
-            "header_row": header_row,
-        }
 
         self._populate_column_combos(df)
         self._auto_map_columns(df)
         self._update_subj_preview()
-        self.status_message.emit(f"已加载预览: {os.path.basename(path)}")
+        self.status_message.emit(f"已加载: {os.path.basename(path)}")
 
     def handle_dropped_file(self, path: str) -> None:
         """拖放文件"""
@@ -594,47 +576,6 @@ class SampleTool(QWidget):
 
     # ── 执行抽样 ──
 
-    def _reload_full_data(self) -> pd.DataFrame | None:
-        """从保存的全量源重新加载完整数据"""
-        if not hasattr(self, "_full_source"):
-            return None
-        src = self._full_source
-        if src["type"] == "file":
-            path = src["path"]
-            hr = src["header_row"]
-            sheet = src.get("sheet")
-            if path.lower().endswith(('.xlsx', '.xls')):
-                if sheet:
-                    df = pd.read_excel(path, sheet_name=sheet, header=hr, dtype=str)
-                else:
-                    df = pd.read_excel(path, header=hr, dtype=str)
-            else:
-                for enc in ["utf-8", "gbk", "gb18030", "utf-8-sig"]:
-                    try:
-                        df = pd.read_csv(path, header=hr, dtype=str, encoding=enc)
-                        break
-                    except UnicodeDecodeError:
-                        continue
-                else:
-                    df = pd.read_csv(path, header=hr, dtype=str)
-            df = df.dropna(how="all").dropna(axis=1, how="all")
-            # 处理多级表头
-            if isinstance(df.columns, pd.MultiIndex):
-                df.columns = [
-                    " / ".join(str(c) for c in col).strip(" /")
-                    for col in df.columns
-                ]
-            df.columns = [str(c).strip() for c in df.columns]
-            return df
-        elif src["type"] == "db":
-            table = src["table"]
-            where = src.get("where", "")
-            sql = f"SELECT * FROM `{table}`"
-            if where:
-                sql += f" WHERE {where}"
-            return self._db_conn.query(sql)
-        return None
-
     def _on_run(self) -> None:
         if self._df is None:
             QMessageBox.warning(self, "提示", "请先加载序时帐文件")
@@ -644,29 +585,6 @@ class SampleTool(QWidget):
         if any(c == "(未选择)" for c in cols.values()):
             QMessageBox.warning(self, "提示", "请完成所有列映射")
             return
-
-        # 重新加载完整数据
-        # 预览被限制为 100 行，提示可能数据量较大
-        if len(self._df) >= 100:
-            reply = QMessageBox.question(
-                self, "确认加载",
-                "文件可能包含大量数据，完整加载可能耗时较长。\n\n"
-                "确定要加载全部数据吗？",
-                QMessageBox.Yes | QMessageBox.No,
-            )
-            if reply != QMessageBox.Yes:
-                return
-
-        self.status_message.emit("正在加载完整数据...")
-        from PySide6.QtWidgets import QApplication
-        QApplication.processEvents()
-        full_df = self._reload_full_data()
-        if full_df is None:
-            QMessageBox.critical(self, "错误", "无法加载完整数据")
-            return
-        self._df = full_df
-        self.label_file.setText(f"已加载 {len(full_df)} 行")
-        self.status_message.emit(f"完整数据: {len(full_df)} 行")
 
         # 构建科目过滤
         mode_id = self.subj_mode_group.checkedId()
