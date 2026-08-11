@@ -59,88 +59,6 @@ class WorkerSignals(QObject):
 # ============================================================================
 # 拖拽上传区（支持拖入文件 + 点击选择）
 # ============================================================================
-class DropZone(QFrame):
-    """配比表上传区：可拖入 xlsx，或点击选择文件。"""
-
-    def __init__(self, kind: str, app, hint: str, parent=None):
-        super().__init__(parent)
-        self.kind = kind
-        self.app = app
-        self.setAcceptDrops(True)
-        self.setObjectName("drop_zone")
-        self.setMinimumHeight(56)
-        self.setCursor(Qt.PointingHandCursor)
-
-        layout = QVBoxLayout(self)
-        layout.setContentsMargins(12, 6, 12, 6)
-        self._label = QLabel(hint)
-        self._label.setAlignment(Qt.AlignCenter)
-        self._label.setWordWrap(True)
-        layout.addWidget(self._label)
-
-        self._set_style(False)
-
-    def set_hint(self, text: str) -> None:
-        self._label.setText(text)
-
-    def _set_style(self, active: bool) -> None:
-        if active:
-            self.setStyleSheet("""
-                #drop_zone {
-                    border: 2px dashed #2d6a4f;
-                    background: rgba(0, 122, 255, 0.12);
-                    border-radius: 6px;
-                }
-            """)
-        else:
-            self.setStyleSheet("""
-                #drop_zone {
-                    border: 1px dashed #999;
-                    border-radius: 6px;
-                }
-            """)
-
-    # ---- 拖拽事件 ----
-    def dragEnterEvent(self, event: QDragEnterEvent) -> None:
-        if event.mimeData().hasUrls():
-            event.acceptProposedAction()
-            self._set_style(True)
-
-    def dragLeaveEvent(self, event) -> None:
-        self._set_style(False)
-
-    def dropEvent(self, event: QDropEvent) -> None:
-        self._set_style(False)
-        for url in event.mimeData().urls():
-            path = Path(url.toLocalFile())
-            if path.suffix.lower() in (".xlsx", ".xlsm"):
-                self._use_file(path)
-                return
-        QMessageBox.warning(self, "文件格式", "请上传 .xlsx / .xlsm 文件")
-
-    # ---- 点击选择 ----
-    def mousePressEvent(self, event) -> None:
-        if event.button() == Qt.LeftButton:
-            self._browse()
-
-    def _browse(self):
-        path, _ = QFileDialog.getOpenFileName(
-            self, f"选择{KIND_LABELS[self.kind]}", "",
-            "Excel 文件 (*.xlsx *.xlsm);;所有文件 (*)")
-        if path:
-            self._use_file(Path(path))
-
-    def _use_file(self, path: Path):
-        try:
-            rec = remember_table(self.kind, path)  # 复制存档 + 写 config
-        except Exception as e:
-            QMessageBox.critical(self, "上传失败", f"保存配比表失败：{e}")
-            return
-        self.app.on_table_selected(self.kind, rec, source_path=path)
-
-
-# ============================================================================
-# 主窗口
 # ============================================================================
 class TBDMainWidget(QWidget):
     def __init__(self):
@@ -225,13 +143,25 @@ class TBDMainWidget(QWidget):
         ratio_layout = QVBoxLayout(ratio_box)
         ratio_layout.setContentsMargins(12, 10, 12, 10)
 
-        self.drop_zone = {}
+        self.upload_edit = {}  # {kind: (QLineEdit, QPushButton, QLabel)}
         for kind in ("acct", "index"):
             row = QHBoxLayout()
             row.addWidget(QLabel(f"{KIND_LABELS[kind]}："), 0)
-            zone = DropZone(kind, self, f"点击或拖拽 {KIND_LABELS[kind]} 文件到此")
-            self.drop_zone[kind] = zone
-            row.addWidget(zone, 1)
+            edit = QLineEdit()
+            edit.setReadOnly(True)
+            edit.setPlaceholderText(f"选择或拖拽 {KIND_LABELS[kind]} 文件到此")
+            edit.setAcceptDrops(True)
+            # 拖拽处理
+            edit.dragEnterEvent = lambda e, k=kind: self._on_upload_drag_enter(e, k)
+            edit.dropEvent = lambda e, k=kind: self._on_upload_drop(e, k)
+            btn = QPushButton("选择")
+            btn.clicked.connect(lambda checked, k=kind: self._browse_ratio(k))
+            label = QLabel("")
+            label.setStyleSheet("color: gray;")
+            self.upload_edit[kind] = (edit, btn, label)
+            row.addWidget(edit, 1)
+            row.addWidget(btn, 0)
+            row.addWidget(label, 0)
             self.use_last[kind].toggled.connect(lambda checked, k=kind: self._on_use_last_toggle(k, checked))
             row.addWidget(self.use_last[kind], 0)
             ratio_layout.addLayout(row)
@@ -279,28 +209,66 @@ class TBDMainWidget(QWidget):
     def _restore_remembered(self):
         for kind in ("acct", "index"):
             rec = get_remembered(kind)
+            edit, _, label = self.upload_edit[kind]
             if rec:
                 self.use_last[kind].setChecked(True)
                 self.remembered_path[kind] = rec["saved_path"]
-                self.drop_zone[kind].set_hint(f"上次使用：{rec['file_name']}（{rec['upload_time']}）")
+                edit.setText(rec["saved_path"])
+                label.setText(f"上次：{rec['file_name']}（{rec['upload_time']}）")
             else:
-                self.drop_zone[kind].set_hint("尚未上传过，点击选择或拖拽上传")
+                label.setText("")
 
     def on_table_selected(self, kind, rec, source_path=None):
         self.use_last[kind].setChecked(False)
         self.uploaded_path[kind] = str(source_path) if source_path else rec["saved_path"]
-        self.drop_zone[kind].set_hint(f"已选：{rec['file_name']}（{rec['upload_time']}）")
+        edit, _, label = self.upload_edit[kind]
+        edit.setText(self.uploaded_path[kind])
+        label.setText(f"已选：{rec['file_name']}（{rec['upload_time']}）")
 
     def _on_use_last_toggle(self, kind, checked):
+        edit, _, label = self.upload_edit[kind]
         if checked:
             rec = get_remembered(kind)
             if rec:
                 self.remembered_path[kind] = rec["saved_path"]
-                self.drop_zone[kind].set_hint(f"上次使用：{rec['file_name']}（{rec['upload_time']}）")
+                edit.setText(rec["saved_path"])
+                label.setText(f"沿用：{rec['file_name']}（{rec['upload_time']}）")
             else:
                 self.use_last[kind].setChecked(False)
         else:
             self.remembered_path[kind] = None
+
+    def _browse_ratio(self, kind):
+        from PySide6.QtWidgets import QFileDialog
+        path, _ = QFileDialog.getOpenFileName(
+            self, f"选择{KIND_LABELS[kind]}", "",
+            "Excel 文件 (*.xlsx *.xlsm);;所有文件 (*)")
+        if path:
+            self._load_ratio_file(kind, Path(path))
+
+    def _on_upload_drag_enter(self, event, kind):
+        if event.mimeData().hasUrls():
+            for url in event.mimeData().urls():
+                if url.toLocalFile().lower().endswith(('.xlsx', '.xlsm')):
+                    event.acceptProposedAction()
+                    return
+        event.ignore()
+
+    def _on_upload_drop(self, event, kind):
+        for url in event.mimeData().urls():
+            path = Path(url.toLocalFile())
+            if path.suffix.lower() in (".xlsx", ".xlsm"):
+                self._load_ratio_file(kind, path)
+                return
+        QMessageBox.warning(self, "文件格式", "请上传 .xlsx / .xlsm 文件")
+
+    def _load_ratio_file(self, kind, path):
+        try:
+            rec = remember_table(kind, path)
+        except Exception as e:
+            QMessageBox.critical(self, "上传失败", f"保存配比表失败：{e}")
+            return
+        self.on_table_selected(kind, rec, source_path=path)
 
     def _get_table_path(self, kind):
         if self.use_last[kind].isChecked():
