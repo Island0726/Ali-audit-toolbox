@@ -35,7 +35,7 @@ class MainWindow(QMainWindow):
 
     def __init__(self):
         super().__init__()
-        self.setWindowTitle("好兄弟工具箱")
+        self.setWindowTitle("心动tool")
         self.setMinimumSize(900, 600)
 
         self.setAcceptDrops(True)   # 主窗口接收拖放
