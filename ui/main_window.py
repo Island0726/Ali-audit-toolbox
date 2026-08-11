@@ -8,7 +8,7 @@ from PySide6.QtWidgets import (
     QListWidgetItem, QStackedWidget, QStatusBar, QLabel, QFrame,
     QComboBox, QToolBar, QSizePolicy, QScrollArea,
 )
-from PySide6.QtCore import Qt, QSize, QObject, QEvent
+from PySide6.QtCore import Qt, QSize, QObject
 from PySide6.QtGui import QDragEnterEvent, QDropEvent
 
 from core.theme import ThemeMode, theme_manager

@@ -6,17 +6,16 @@ import pandas as pd
 from PySide6.QtWidgets import (
     QWidget, QVBoxLayout, QHBoxLayout, QLabel, QLineEdit,
     QPushButton, QTableWidget, QTableWidgetItem, QHeaderView,
-    QFileDialog, QMessageBox, QGroupBox, QComboBox, QTextEdit,
-    QFormLayout, QSplitter,
+    QFileDialog, QMessageBox, QGroupBox, QComboBox, QFormLayout,
 )
-from PySide6.QtCore import Qt, Signal
+from PySide6.QtCore import Signal
 
 from core.journal_engine import (
     JournalEngine,
     ColumnMapping,
     HierarchyRule,
 )
-from core.theme import get_text_color, get_warning_bg_color
+from core.theme import get_text_color
 from core.sheet_selector import SheetSelector
 from core.utils import find_best_sheet
 

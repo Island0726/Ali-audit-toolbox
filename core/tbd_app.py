@@ -20,13 +20,13 @@ from pathlib import Path
 
 # ---- Qt（PySide6）----
 from PySide6.QtWidgets import (
-    QApplication, QWidget, QVBoxLayout, QHBoxLayout,
-    QLabel, QPushButton, QListWidget, QCheckBox, QLineEdit, QFrame,
+    QWidget, QVBoxLayout, QHBoxLayout,
+    QLabel, QPushButton, QListWidget, QCheckBox, QLineEdit,
     QProgressBar, QTextEdit, QFileDialog, QMessageBox, QGroupBox,
-    QAbstractItemView, QSizePolicy,
+    QAbstractItemView,
 )
-from PySide6.QtCore import Qt, Signal, QObject, QSize
-from PySide6.QtGui import QDragEnterEvent, QDropEvent, QFont
+from PySide6.QtCore import Signal, QObject
+from PySide6.QtGui import QFont
 
 # ---- 核心模块 ----
 from core.tbd_tagger import tag_tbd, TaggerError

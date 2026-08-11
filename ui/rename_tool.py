@@ -8,14 +8,13 @@ from PySide6.QtWidgets import (
     QHeaderView, QFileDialog, QCheckBox, QComboBox, QProgressBar,
     QMessageBox, QGroupBox, QGridLayout,
 )
-from PySide6.QtCore import Qt, Signal
+from PySide6.QtCore import Signal
 from PySide6.QtGui import QColor
 
 import pandas as pd
 
 from core.rename_engine import RenameEngine, RenamePreviewItem
 from core.sheet_selector import SheetSelector
-from core.theme import get_text_color
 
 
 class RenameTool(QWidget):
