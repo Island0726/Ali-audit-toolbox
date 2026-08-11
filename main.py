@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""审计工具箱 — macOS 审计工具集"""
+"""好兄弟工具箱 — macOS 审计工具集"""
 from __future__ import annotations
 
 import sys
@@ -8,7 +8,7 @@ from PySide6.QtWidgets import QApplication
 
 def main() -> None:
     app = QApplication(sys.argv)
-    app.setApplicationName("审计工具箱")
+    app.setApplicationName("好兄弟工具箱")
     app.setStyle("Fusion")
 
     # 全局：禁用 QComboBox 的滚轮响应
