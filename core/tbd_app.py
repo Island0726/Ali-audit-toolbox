@@ -97,7 +97,6 @@ class DropZone(QFrame):
                 #drop_zone {
                     border: 1px dashed #999;
                     border-radius: 6px;
-                    background: #fafafa;
                 }
             """)
 
@@ -217,7 +216,7 @@ class TBDMainWidget(QWidget):
         data_layout.addWidget(self.file_list)
 
         self.file_count = QLabel("已选 0 个文件")
-        self.file_count.setStyleSheet("color: #666;")
+        self.file_count.setStyleSheet("color: #888;")
         data_layout.addWidget(self.file_count)
         outer.addWidget(data_box)
 
