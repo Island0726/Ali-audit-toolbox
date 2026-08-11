@@ -11,8 +11,8 @@ if %errorlevel% neq 0 (
     exit /b 1
 )
 
-echo [1/3] Installing dependencies...
-python -m pip install -r requirements.txt pyinstaller rapidfuzz numpy --quiet
+echo [1/3] Installing dependencies (Tsinghua mirror)...
+python -m pip install -r requirements.txt pyinstaller rapidfuzz numpy -i https://pypi.tuna.tsinghua.edu.cn/simple --quiet
 if %errorlevel% neq 0 (
     echo ERROR: pip install failed. Check network or pip version.
     pause
