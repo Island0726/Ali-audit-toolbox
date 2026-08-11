@@ -161,7 +161,7 @@ class JournalEngine:
         ext = os.path.splitext(file_path)[1].lower()
         if ext == ".csv":
             raw = self._read_csv_raw(file_path)
-        elif ext in [".xlsx", ".xls"]:
+        elif ext in [".xlsx", ".xls", ".xlsm"]:
             try:
                 raw = pd.read_excel(file_path, header=None, sheet_name=sheet_name, dtype=str)
             except Exception:

@@ -226,7 +226,7 @@ class RenameTool(QWidget):
     def _on_load_mapping(self) -> None:
         file_path, _ = QFileDialog.getOpenFileName(
             self, "选择对照表", "",
-            "Excel/CSV 文件 (*.xlsx *.csv *.xls);;所有文件 (*)"
+            "Excel/CSV 文件 (*.xlsx *.xls *.xlsm *.csv);;所有文件 (*)"
         )
         if file_path:
             self._load_mapping_file(file_path)
@@ -239,7 +239,7 @@ class RenameTool(QWidget):
             self._scan_files()
             return
         ext = os.path.splitext(path)[1].lower()
-        if ext in (".xlsx", ".csv", ".xls"):
+        if ext in (".xlsx", ".csv", ".xls", ".xlsm"):
             # 对照表
             self._load_mapping_file(path)
             return
@@ -299,7 +299,7 @@ class RenameTool(QWidget):
 
         save_path, _ = QFileDialog.getSaveFileName(
             self, "导出文件名", "文件重命名对照表.xlsx",
-            "Excel 文件 (*.xlsx)"
+            "Excel 文件 (*.xlsx *.xlsm)"
         )
         if not save_path:
             return

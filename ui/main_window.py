@@ -25,8 +25,8 @@ from ui.sample_tool import SampleTool
 TOOL_FILE_FILTERS = {
     "RenameTool": (".pdf", ".docx", ".txt", ".xlsx", ".jpg", ".png", ""),
     "LinkTool": (".xlsx", ".xlsm", ".xltx", ".xltm", ""),
-    "JournalTool": (".xlsx", ".xls", ".csv", ""),
-    "BankflowTool": (".xlsx", ".xls", ".csv", ""),
+    "JournalTool": (".xlsx", ".xls", ".xlsm", ".csv", ""),
+    "BankflowTool": (".xlsx", ".xls", ".xlsm", ".csv", ""),
 }
 
 

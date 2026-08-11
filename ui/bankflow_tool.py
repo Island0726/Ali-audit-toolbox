@@ -183,7 +183,7 @@ class BankflowTool(QWidget):
     def _load_file(self, kind: str) -> None:
         path, _ = QFileDialog.getOpenFileName(
             self, "选择文件", "",
-            "Excel/CSV (*.xlsx *.xls *.csv)"
+            "Excel 文件 (*.xlsx *.xls *.xlsm *.csv)"
         )
         if not path:
             return
@@ -200,7 +200,7 @@ class BankflowTool(QWidget):
     def _load_at_sheet(self, path: str, kind: str, sheet: str | None) -> None:
         header_row = smart_header_row(path, sheet_name=sheet)
         try:
-            if path.lower().endswith(('.xlsx', '.xls')):
+            if path.lower().endswith(('.xlsx', '.xls', '.xlsm')):
                 if sheet:
                     df = pd.read_excel(path, sheet_name=sheet, header=header_row, dtype=str)
                 else:
@@ -290,7 +290,7 @@ class BankflowTool(QWidget):
             QMessageBox.information(self, "提示", "请拖入 Excel/CSV 文件")
             return
         ext = os.path.splitext(path)[1].lower()
-        if ext not in (".xlsx", ".xls", ".csv"):
+        if ext not in (".xlsx", ".xls", ".xlsm", ".csv"):
             QMessageBox.information(self, "提示", "仅支持 Excel/CSV 文件")
             return
         # 序时帐已加载 → 加载为银行流水；否则优先作为序时帐
@@ -316,7 +316,7 @@ class BankflowTool(QWidget):
         header_row = smart_header_row(path)
         try:
             import pandas as pd
-            if path.lower().endswith(('.xlsx', '.xls')):
+            if path.lower().endswith(('.xlsx', '.xls', '.xlsm')):
                 df = pd.read_excel(path, header=header_row, dtype=str)
             else:
                 df = pd.read_csv(path, header=header_row, dtype=str, encoding='utf-8', errors='replace')

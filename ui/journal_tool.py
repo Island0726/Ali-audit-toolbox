@@ -151,7 +151,7 @@ class JournalTool(QWidget):
     def _on_load_balance(self) -> None:
         file_path, _ = QFileDialog.getOpenFileName(
             self, "选择科目余额表", "",
-            "Excel/CSV 文件 (*.xlsx *.xls *.csv)"
+            "Excel 文件 (*.xlsx *.xls *.xlsm *.csv)"
         )
         if not file_path:
             return
@@ -244,7 +244,7 @@ class JournalTool(QWidget):
     def _on_load_journal(self) -> None:
         file_path, _ = QFileDialog.getOpenFileName(
             self, "选择序时帐文件", "",
-            "Excel/CSV 文件 (*.xlsx *.xls *.csv)"
+            "Excel 文件 (*.xlsx *.xls *.xlsm *.csv)"
         )
         if not file_path:
             return
@@ -412,7 +412,7 @@ class JournalTool(QWidget):
                     continue
             else:
                 df = pd.read_csv(file_path, dtype=str)
-        elif ext in [".xlsx", ".xls"]:
+        elif ext in [".xlsx", ".xls", ".xlsm"]:
             df = pd.read_excel(file_path, dtype=str)
         else:
             raise ValueError(f"不支持的文件格式: {ext}")
@@ -444,7 +444,7 @@ class JournalTool(QWidget):
             QMessageBox.information(self, "提示", "请拖入 Excel/CSV 文件（余额表或序时帐）")
             return
         ext = os.path.splitext(path)[1].lower()
-        if ext not in (".xlsx", ".xls", ".csv"):
+        if ext not in (".xlsx", ".xls", ".xlsm", ".csv"):
             QMessageBox.information(self, "提示", "仅支持 Excel/CSV 文件")
             return
         if self._balance_df is not None and self._journal_df is None:

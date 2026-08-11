@@ -468,7 +468,7 @@ class SampleTool(QWidget):
     def _on_load_file(self) -> None:
         path, _ = QFileDialog.getOpenFileName(
             self, "选择序时帐", "",
-            "Excel/CSV 文件 (*.xlsx *.xls *.csv)"
+            "Excel 文件 (*.xlsx *.xls *.xlsm *.csv)"
         )
         if not path:
             return
@@ -491,7 +491,7 @@ class SampleTool(QWidget):
         """加载序时帐文件"""
         header_row = smart_header_row(path, sheet_name=sheet)
         try:
-            if path.lower().endswith(('.xlsx', '.xls')):
+            if path.lower().endswith(('.xlsx', '.xls', '.xlsm')):
                 if sheet:
                     df = pd.read_excel(path, sheet_name=sheet, header=header_row, dtype=str)
                 else:
@@ -532,7 +532,7 @@ class SampleTool(QWidget):
         if os.path.isdir(path):
             QMessageBox.information(self, "提示", "请拖入 Excel/CSV 文件")
             return
-        if not path.lower().endswith(('.xlsx', '.xls', '.csv')):
+        if not path.lower().endswith(('.xlsx', '.xls', '.xlsm', '.csv')):
             QMessageBox.information(self, "提示", "仅支持 Excel/CSV 文件")
             return
         self.load_file(path)
