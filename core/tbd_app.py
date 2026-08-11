@@ -89,7 +89,7 @@ class TBDMainWidget(QWidget):
     def _build_ui(self):
         outer = QVBoxLayout(self)
         outer.setContentsMargins(16, 14, 16, 10)
-        outer.setSpacing(10)
+        outer.setSpacing(6)
 
 
         # ---- ① 基本信息 ----
@@ -123,7 +123,8 @@ class TBDMainWidget(QWidget):
 
         self.file_list = QListWidget()
         self.file_list.setSelectionMode(QAbstractItemView.ExtendedSelection)
-        self.file_list.setMinimumHeight(90)
+        self.file_list.setMinimumHeight(60)
+        self.file_list.setStyleSheet("QListWidget::item { padding: 2px 4px; }")
         data_layout.addWidget(self.file_list)
 
         self.file_count = QLabel("已选 0 个文件")
