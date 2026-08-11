@@ -91,13 +91,6 @@ class TBDMainWidget(QWidget):
         outer.setContentsMargins(16, 14, 16, 10)
         outer.setSpacing(10)
 
-        # ---- 标题 ----
-        title = QLabel(APP_TITLE)
-        f = QFont()
-        f.setPointSize(18)
-        f.setBold(True)
-        title.setFont(f)
-        outer.addWidget(title)
 
         # ---- ① 基本信息 ----
         info_box = QGroupBox("① 基本信息")
