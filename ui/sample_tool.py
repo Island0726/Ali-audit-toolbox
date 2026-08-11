@@ -726,8 +726,23 @@ class SampleTool(QWidget):
         if not save_path:
             return
         try:
-            self._result_df.to_excel(save_path, index=False)
+            df = self._result_df
+            if "一级科目" in df.columns:
+                # 按一级科目分 sheet 保存
+                with pd.ExcelWriter(save_path, engine='openpyxl') as writer:
+                    for name, group in df.groupby("一级科目"):
+                        # sheet 名最多 31 字符
+                        sheet_name = str(name)[:31]
+                        group.to_excel(writer, sheet_name=sheet_name, index=False)
+                    # 最后加一个汇总 sheet
+                    df.to_excel(writer, sheet_name="汇总", index=False)
+            else:
+                df.to_excel(save_path, index=False)
             self.status_message.emit(f"已保存到: {os.path.basename(save_path)}")
-            QMessageBox.information(self, "保存成功", f"已保存 {len(self._result_df)} 行到:\n{save_path}")
+            sheets = len(df["一级科目"].unique()) if "一级科目" in df.columns else 1
+            QMessageBox.information(
+                self, "保存成功",
+                f"已保存 {len(df)} 行到 {sheets} 个 sheet:\n{save_path}"
+            )
         except Exception as e:
             QMessageBox.critical(self, "错误", f"保存失败:\n{e}")

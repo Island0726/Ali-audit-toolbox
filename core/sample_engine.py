@@ -360,7 +360,7 @@ def execute_sampling(
     counterpart_series, _ = counterpart_engine._compute_counterparts(sampled, mapping)
     cp = counterpart_series
 
-    # 6. 构建 6 列输出
+    # 6. 构建输出
     result = pd.DataFrame({
         "日期": sampled[config.date_col].astype(str) if config.date_col else "",
         "凭证编号": sampled[config.voucher_col].astype(str) if config.voucher_col else "",
@@ -369,5 +369,10 @@ def execute_sampling(
         "对方科目": cp.values,
         "金额": sampled["__净额__"],
     })
+
+    # 如果有一级科目分组列，追加到输出（用于按 sheet 分存）
+    group_col = config.sample_rule.group_col
+    if group_col and group_col in sampled.columns:
+        result["一级科目"] = sampled[group_col].astype(str)
 
     return result.reset_index(drop=True)
