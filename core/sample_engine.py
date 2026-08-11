@@ -290,6 +290,7 @@ class SampleConfig:
     summary_col: str = ""
     account_code_col: str = ""
     account_name_col: str = ""
+    level1_col: str = ""      # 一级科目列（用户索引后优先使用）
     debit_col: str = ""
     credit_col: str = ""
     abstract_col: str = ""
@@ -327,9 +328,17 @@ def execute_sampling(
 
     # 3b. 全科目 + 任意规则：按一级科目分组，逐组应用抽样规则
     if (config.subject_filter.mode == "all"
-            and config.account_code_col):
-        filtered["__一级__"] = filtered[config.account_code_col].apply(_first_level_code)
-        config.sample_rule.group_col = "__一级__"
+            and config.sample_rule.group_col == ""):
+        # 优先用户索引的一级科目列，否则从科目代码推断
+        if config.level1_col and config.level1_col in filtered.columns:
+            group_col = config.level1_col
+        elif config.account_code_col:
+            filtered["__一级__"] = filtered[config.account_code_col].apply(_first_level_code)
+            group_col = "__一级__"
+        else:
+            group_col = ""
+        if group_col:
+            config.sample_rule.group_col = group_col
 
     # 4. 抽样
     sampled = config.sample_rule.sample(filtered, "__净额__")

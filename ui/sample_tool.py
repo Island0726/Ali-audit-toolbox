@@ -653,6 +653,7 @@ class SampleTool(QWidget):
             QMessageBox.critical(self, "错误", f"抽样参数错误: {e}")
             return
 
+        level1 = cols.get("一级科目列", "")
         config = SampleConfig(
             subject_filter=subj_filter,
             sample_rule=sample_rule,
@@ -661,6 +662,7 @@ class SampleTool(QWidget):
             summary_col=cols["摘要列"],
             account_code_col=cols["科目代码列"],
             account_name_col=cols["科目名称列"],
+            level1_col=level1 if level1 != "(未选择)" else "",
             debit_col=cols["借方金额列"],
             credit_col=cols["贷方金额列"],
             abstract_col=cols["摘要列"],
