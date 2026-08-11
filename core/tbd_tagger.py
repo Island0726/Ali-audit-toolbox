@@ -1,0 +1,365 @@
+# -*- coding: utf-8 -*-
+"""打标核心：TBD 数据清洗与打标（提取自 notebook Cell 0）。零界面依赖。"""
+from __future__ import annotations
+
+import threading
+from pathlib import Path
+
+import numpy as np
+import pandas as pd
+from openpyxl import load_workbook
+
+
+class TaggerError(Exception):
+    """业务校验/处理错误，message 为中文，可直接展示给用户。"""
+
+
+def tag_tbd(data_files, acct_table_path, sector_name, project_period,
+            output_dir, log=None, progress=None, stop_event=None):
+    """
+    核心打标流程（与 notebook Cell 0 逻辑一致）。
+
+    data_files      : TBD xlsx 文件列表
+    acct_table_path : 科目代码汇总表 xlsx（含「科目代码汇总」「税审披露表」两个 sheet）
+    sector_name     : 行业名称（如"天猫校园"）
+    project_period  : 项目周期（如 "202513-4"）
+    output_dir      : 输出目录（自动创建）
+
+    返回 {"tagged_csv": Path, "pl_report": Path, "tax_fee_report": Path}；
+    失败抛 TaggerError（中文消息）。
+    """
+    log = log or (lambda msg: None)
+    progress = progress or (lambda pct, msg: None)
+    stop_event = stop_event or threading.Event()
+    output_dir = Path(output_dir)
+    output_dir.mkdir(parents=True, exist_ok=True)
+
+    progress(5, "正在读取科目代码表...")
+
+    # ---------------------- 读取科目代码表（增加数据校验，提前规避风险） ----------------------
+    try:
+        # 读取"科目代码汇总"sheet：用于映射总账科目、报表科目
+        acct_accounting = pd.read_excel(
+            acct_table_path,
+            dtype={"会计科目代码": str},  # 强制转为字符串，避免前导零丢失（如"000123"变"123"）
+            sheet_name="科目代码汇总"
+        )
+        # 读取"税审披露表"sheet：用于映射税务报表相关字段
+        acct_tax = pd.read_excel(
+            acct_table_path,
+            dtype={"会计科目代码": str},
+            sheet_name="税审披露表"
+        )
+
+        # 校验关键列是否存在："会计科目代码"是映射核心，缺失则无法后续处理
+        for df, sheet_name in [(acct_accounting, "科目代码汇总"), (acct_tax, "税审披露表")]:
+            if "会计科目代码" not in df.columns:
+                raise ValueError(f"sheet《{sheet_name}》中缺少核心列'会计科目代码'，请检查文件格式")
+
+        # 校验科目代码唯一性：重复代码会导致映射歧义（同一代码对应多个名称）
+        if acct_accounting["会计科目代码"].duplicated().any():
+            raise ValueError("sheet《科目代码汇总》中'会计科目代码'存在重复值，请先去重")
+        if acct_tax["会计科目代码"].duplicated().any():
+            raise ValueError("sheet《税审披露表》中'会计科目代码'存在重复值，请先去重")
+
+    except Exception as e:
+        raise TaggerError(f"读取科目代码表失败：{e}")
+
+    progress(10, "正在读取原始 TBD 文件...")
+
+    # ---------------------- 批量读取 Excel 数据文件（优化读取效率与容错性） ----------------------
+    file_paths = [Path(f) for f in data_files]
+    if not file_paths:
+        raise TaggerError("未提供任何 TBD 数据文件")
+
+    # 批量读取：先收集所有有效DataFrame，最后统一合并（比循环中逐次concat效率高）
+    dfs = []
+    for file in file_paths:
+        if stop_event.is_set():
+            raise TaggerError("用户已请求停止，终止处理")
+        try:
+            # 读取文件：跳过前2行（原文件前两行是表头说明，第3行才是列名）
+            df = pd.read_excel(
+                file,
+                skiprows=2,  # 从第3行开始读取（索引从0开始，skiprows=2即跳过0、1行）
+                dtype=str,  # 先统一按字符串读取，避免数值列提前转换导致格式问题
+                parse_dates=False,  # 不自动解析日期（避免"期间"列被误判为日期）
+                engine="openpyxl"  # 读取.xlsx文件的专用引擎，兼容性更好
+            )
+            # 新增"数据来源文件"列：记录每条数据的原始文件，便于后续排查数据问题
+            df["数据来源文件"] = file.name
+            dfs.append(df)
+        except Exception as e:
+            log(f"[警告] 读取文件【{file.name}】失败：{e}，该文件将跳过处理")
+
+    # 校验是否有有效数据：无有效文件则终止
+    if not dfs:
+        raise TaggerError("没有成功读取任何数据文件，请检查文件格式")
+
+    # 合并所有数据：ignore_index=True重置索引，避免重复索引问题
+    merged_data = pd.concat(dfs, ignore_index=True)
+    log(f"[信息] 合并完成，共 {len(merged_data)} 行数据")
+
+    progress(20, "正在校验数据列...")
+
+    # ---------------------- 关键列校验（确保数据完整性，避免后续逻辑报错） ----------------------
+    # 定义后续处理必需的核心列：缺少则无法完成打标、统计等操作
+    required_cols = [
+        "会计科目代码", "项目描述", "公司描述", "明细代码", "受益部门代码", "日记帐行号",
+        "原币借项发生额", "原币贷项发生额", "本币借项发生额", "本币贷项发生额", "本币发生净额(借-贷)"
+    ]
+    # 检查缺失列
+    missing_cols = [col for col in required_cols if col not in merged_data.columns]
+    if missing_cols:
+        raise TaggerError(f"合并后的数据缺少必需列：{missing_cols}，请检查原始文件的列名是否一致")
+
+    progress(30, "正在执行打标逻辑...")
+
+    # ---------------------- 核心数据处理逻辑（按业务规则打标、分类、映射） ----------------------
+    # 1. 新增"BS/PL"列：区分资产负债表（BS）、利润表（PL）数据
+    # 条件1：科目代码以"6"开头 + 项目描述含"总账专用审计调整" → 上年PL（上年利润表调整数据）
+    cond1 = (merged_data["会计科目代码"].str[0] == "6") & merged_data["项目描述"].str.contains("总账专用审计调整", na=False)
+    # 条件2：科目代码以"6"开头（不满足条件1）→ PL（本年利润表数据）；其他 → BS（资产负债表数据）
+    cond2 = merged_data["会计科目代码"].str[0] == "6"
+    merged_data["BS/PL"] = np.where(cond1, "上年PL", np.where(cond2, "PL", "BS"))
+
+    # 2. 新增"法人公司名称"列：从"公司描述"中提取（兼容无"有限公司"的特殊情况）
+    # 正则匹配以"有限公司"结尾的公司名，匹配不到则保留原始"公司描述"
+    merged_data["法人公司名称"] = merged_data["公司描述"].str.extract(r"(.*?有限公司)", expand=False).fillna(merged_data["公司描述"])
+
+    # 3. 初始化分类列：避免后续赋值时因列不存在报错
+    merged_data["打标"] = ""  # 最终分类标签（报表科目/费用分类/研发费用）
+    merged_data["费用分类"] = ""  # 临时列：用于区分税金及附加、销售费用、管理费用
+
+    # 4. 费用分类：划分税金及附加、销售费用、管理费用（按科目代码+部门代码规则）
+    # 税金及附加：明细代码前6位为"PCFX01"，或科目代码前8位为指定值
+    tax_cond1 = merged_data["明细代码"].str[:6] == "PCFX01"
+    tax_cond2 = merged_data["会计科目代码"].str[:8].isin(["66012001", "66010903", "66011602"])
+    merged_data.loc[tax_cond1 | tax_cond2, "费用分类"] = "税金及附加"
+
+    # 销售费用：指定6位科目代码 + 受益部门代码结尾为"1"，或指定8位科目代码 + 部门结尾"1"，或指定6位科目代码
+    sale_cond1 = merged_data["会计科目代码"].str[:6].isin(["660101", "660102", "660103", "660104", "660105", "660106", "660107"])
+    sale_cond1 &= merged_data["受益部门代码"].str[-1] == "1"  # 部门代码结尾"1"表示销售相关部门
+    sale_cond2 = merged_data["会计科目代码"].str[:8].isin(["66010805", "66010806"]) & (merged_data["受益部门代码"].str[-1] == "1")
+    sale_cond3 = merged_data["会计科目代码"].str[:6] == "660113"
+    merged_data.loc[sale_cond1 | sale_cond2 | sale_cond3, "费用分类"] = "销售费用"
+
+    # 管理费用：指定6位科目代码，或科目代码以"6601"开头且未被分类为其他费用
+    mgmt_cond1 = merged_data["会计科目代码"].str[:6] == "670104"
+    mgmt_cond2 = (merged_data["会计科目代码"].str[:4] == "6601") & (~merged_data["费用分类"].isin(["税金及附加", "销售费用"]))
+    merged_data.loc[mgmt_cond1 | mgmt_cond2, "费用分类"] = "管理费用"
+
+    progress(40, "正在判断研发费用...")
+
+    # 5. 新增"是否研发费用"列：按科目代码+部门代码规则判断（部门结尾"3"为研发部门）
+    # 定义研发相关的科目代码（6位、8位、排除项）
+    codes_six = ["640101", "640102", "640103", "660102", "660103", "660104", "660105",
+                "660106", "660107", "660109", "660110", "660111", "660112", "660117",
+                "660119", "660121"]  # 6位研发科目代码
+    codes_eight = ["67010402", "67010403", "66010101", "66010102", "66010103",
+                  "66010105", "66010899", "66010110", "66011601", "66010106"]  # 8位研发科目代码
+    codes_eight_except = ["66010801", "66010802", "66010899"]  # 8位非研发排除代码
+
+    dept_cond = merged_data["受益部门代码"].str[-1] == "3"  # 核心前提：受益部门为研发部门（代码结尾"3"）
+    # 满足以下任一条件即为研发费用
+    rd_cond1 = dept_cond & merged_data["会计科目代码"].str[:6].isin(codes_six)
+    rd_cond2 = dept_cond & merged_data["会计科目代码"].str[:8].isin(codes_eight)
+    rd_cond3 = dept_cond & (merged_data["会计科目代码"].str[:6] == "660108") & (~merged_data["会计科目代码"].str[:8].isin(codes_eight_except))
+    rd_cond4 = dept_cond & (merged_data["会计科目代码"].str[:10] == "6601140000")
+    merged_data["是否研发费用"] = np.where(rd_cond1 | rd_cond2 | rd_cond3 | rd_cond4, "研发费用", "")
+
+    progress(50, "正在关联科目代码映射表...")
+
+    # 6. 科目代码映射：关联总账科目、报表科目、税务披露口径（用join提升效率）
+    # 构建映射表：以"会计科目代码"为索引，仅保留需要映射的列
+    mapping_accounting = acct_accounting.set_index("会计科目代码")[["总账科目", "报表科目"]]  # 会计口径映射
+    mapping_tax = acct_tax.set_index("会计科目代码")[["财审附注披露口径", "纳税申报表-期间费用表", "职工薪酬纳税调整明细表取数"]]  # 税务口径映射
+
+    # 左连接映射数据：保留原始数据所有行，未匹配到的科目代码对应字段为NaN（不丢失数据）
+    merged_data = merged_data.join(mapping_accounting, on="会计科目代码", how="left")
+    merged_data = merged_data.join(mapping_tax, on="会计科目代码", how="left")
+
+    # ---------------------- 补充逻辑：更新职工薪酬纳税调整明细表取数规则 ----------------------
+    # 场景：会计科目描述为"费用-员工福利费用-工作餐"，但项目描述不是"员工福利项目-中餐补贴"
+    # 规则：此类费用应归入"二、职工福利费支出"
+    cond_meal = (
+        merged_data["会计科目描述"].eq("费用-员工福利费用-工作餐") &
+        ~merged_data["项目描述"].eq("员工福利项目-中餐补贴")  # ~表示"不等于"
+    )
+    merged_data.loc[cond_meal, "职工薪酬纳税调整明细表取数"] = "二、职工福利费支出"
+
+    # ---------------------- 最终打标逻辑（按优先级覆盖：无据支出 > 研发费用 > 费用分类 > 报表科目） ----------------------
+    merged_data["打标"] = merged_data["报表科目"]  # 基础值：报表科目
+    # 优先级1：费用分类（税金及附加/销售费用/管理费用）覆盖报表科目
+    fee_cond = merged_data["费用分类"].isin(["税金及附加", "销售费用", "管理费用"])
+    merged_data.loc[fee_cond, "打标"] = merged_data["费用分类"]
+    # 优先级2：研发费用覆盖上述分类
+    rd_cond = merged_data["是否研发费用"].eq("研发费用")
+    merged_data.loc[rd_cond, "打标"] = "研发费用"
+    # 优先级3：无据支出特殊处理：税务报表列设为"二十五、其他"，职工薪酬调整列清空
+    no_proof_cond = merged_data["专账段描述"].eq("无据支出")
+    merged_data.loc[no_proof_cond, ["纳税申报表-期间费用表"]] = "二十五、其他"
+    merged_data.loc[no_proof_cond, ["职工薪酬纳税调整明细表取数"]] = ""
+    # 优先级4：租赁负债利息特殊处理
+    no_proof_cond = merged_data["会计科目描述"].eq("财务费用-非银行利息") & merged_data["项目描述"].eq("租赁项目-经营租赁负债利息")
+    merged_data.loc[no_proof_cond, ["财审附注披露口径"]] = "租赁负债利息"
+
+    # 8. 删除临时列："费用分类"仅用于中间计算，无需保留到最终结果
+    merged_data = merged_data.drop(columns=["费用分类", "报表科目"], errors="ignore")  # errors="ignore"避免列不存在时报错
+
+    progress(60, "正在转换数据类型...")
+
+    # 9. 数据类型转换（统一格式，便于后续统计分析）
+    # 数值列：清除空格和逗号（如"1,234.56" → "1234.56"），转换为数值类型（错误值转为NaN）
+    numeric_cols = ["原币借项发生额", "原币贷项发生额", "本币借项发生额", "本币贷项发生额", "本币发生净额(借-贷)"]
+    for col in numeric_cols:
+        merged_data[col] = pd.to_numeric(merged_data[col].str.replace(r"[ ,]", "", regex=True), errors="coerce")
+
+    # 字符串列：强制转为字符串，避免格式不一致
+    merged_data['会计科目代码'] = merged_data['会计科目代码'].astype(str)
+    merged_data['期间'] = merged_data['期间'].astype(str)
+
+    # 整数列：日记帐行号转为整数（支持NaN，用Int64类型）
+    merged_data["日记帐行号"] = pd.to_numeric(merged_data["日记帐行号"], errors="coerce").astype("Int64")
+
+    progress(70, "正在生成分月分项损益表...")
+
+    # ---------------------- 生成分月分项损益表（按利润表数据统计） ----------------------
+    # 筛选利润表数据（BS/PL为"PL"，即本年利润表数据）
+    df_PL = merged_data[merged_data['BS/PL'] == 'PL']
+    # 透视表统计：按法人公司+公司代码+打标+会计科目描述分组，按期间列展示净额合计
+    pivot_df = df_PL.pivot_table(
+        values='本币发生净额(借-贷)',  # 统计字段：本币净额
+        index=["法人公司名称", "公司代码", "打标", "会计科目描述"],  # 行维度：分组条件
+        columns='期间',  # 列维度：按期间拆分
+        aggfunc='sum'  # 聚合方式：求和
+    )
+    pivot_df['合计'] = pivot_df.sum(axis=1)  # 新增合计列：每行所有期间的总和
+    pivot_df.reset_index(inplace=True)  # 重置索引，将行维度字段转为普通列
+
+    progress(80, "正在生成税务四费表...")
+
+    # ---------------------- 生成税务四费表（按税务口径统计销售/管理/研发费用） ----------------------
+    # 1. 筛选四费数据：打标为销售费用、管理费用、研发费用
+    FOUR_FEES = ["销售费用", "管理费用", "研发费用", "财务费用"]
+    df_四费 = merged_data[merged_data['打标'].isin(FOUR_FEES)].copy()
+
+    # 2. 定义行维度字段（7个字段唯一组合，避免重复行）
+    row_fields = [
+        "法人公司名称", "公司代码", "会计科目代码", "会计科目描述",
+        "财审附注披露口径", "纳税申报表-期间费用表", "职工薪酬纳税调整明细表取数"
+    ]
+    # 填充空值：确保所有行字段存在，NaN转为空字符串（避免透视表出现NaN行）
+    for field in row_fields:
+        if field not in df_四费.columns:
+            df_四费[field] = ""  # 字段不存在则新增空列
+        else:
+            df_四费[field] = df_四费[field].fillna("")  # 字段存在则填充NaN为空格
+
+    # 3. 透视表统计：按7个字段分组，按打标+专账段描述列展示净额合计
+    pivot_四费 = df_四费.pivot_table(
+        values='本币发生净额(借-贷)',
+        index=row_fields,  # 行：7个字段唯一组合（自动去重）
+        columns=['打标', '专账段描述'],  # 列：第一层四费分类，第二层专账段描述
+        aggfunc='sum',  # 聚合方式：求和
+        fill_value=0  # 空缺值填0（避免报表中出现空白）
+    )
+
+    # 4. 新增小计列：每个四费分类下所有专账段描述的合计
+    unique_marks = pivot_四费.columns.levels[0]  # 获取所有四费分类（打标字段的唯一值）
+    for mark in unique_marks:
+        mark_cols = pivot_四费.columns[pivot_四费.columns.get_level_values(0) == mark]  # 该分类下的所有列
+        pivot_四费[(mark, '小计')] = pivot_四费[mark_cols].sum(axis=1)  # 计算该分类的小计
+
+    # 5. 新增合计列：所有四费分类的总合计
+    pivot_四费['合计'] = pivot_四费.sum(axis=1)
+    pivot_四费.reset_index(inplace=True)  # 重置索引，行维度字段转为普通列
+
+    # 6. 列名扁平化：多层列名用下划线连接（如"销售费用_无据支出"），便于Excel查看
+    pivot_四费.columns = ['_'.join(map(str, col)).strip('_') for col in pivot_四费.columns]
+
+    # ========== 删除“_默认值”列 + 重排列顺序 ==========
+    # 6.1 删除所有“_默认值”结尾的列
+    cols_to_remove = [col for col in pivot_四费.columns if "_默认值" in col]
+    pivot_四费 = pivot_四费.drop(columns=cols_to_remove, errors="ignore")  # errors="ignore"避免列不存在时报错
+
+    # 6.2 定义新的列顺序（按需求排列）
+    new_col_order = [
+        "销售费用_小计", "销售费用_无据支出", "销售费用_调整数", "销售费用_审定数",
+        "管理费用_小计", "管理费用_无据支出", "管理费用_调整数", "管理费用_审定数",
+        "研发费用_小计", "研发费用_无据支出", "研发费用_调整数", "研发费用_审定数",
+        "财务费用_小计", "财务费用_无据支出", "财务费用_调整数", "财务费用_审定数"
+    ]
+    # 6.3 检查并创建不存在的列（避免KeyError）
+    for col in new_col_order:
+        if col not in pivot_四费.columns:
+            pivot_四费[col] = ""  # 不存在的列用空值填充
+
+    # 6.4 最终列顺序：行字段 + 目标列（确保顺序正确）
+    final_cols = row_fields + new_col_order
+    pivot_四费 = pivot_四费[final_cols]  # 按顺序排列
+
+    progress(90, "正在保存结果文件...")
+
+    # ---------------------- 保存结果文件（兼容中文，避免乱码） ----------------------
+    try:
+        # 输出文件路径定义（明确各文件用途）
+        output_csv = output_dir / f"{sector_name}_打标后TBD_{project_period}.csv"  # 完整打标后数据（CSV格式，兼容更多工具）
+        output_损益分月分项表 = output_dir / f"{sector_name}_分月分项损益表_{project_period}.xlsx"  # 按月份+项目统计的损益数据
+        output_税务四费表 = output_dir / f"{sector_name}_税务四费表_{project_period}.xlsx"  # 销售/管理/研发费用的税务口径统计
+
+        # 保存完整打标数据（CSV格式，utf-8-sig编码支持中文，避免Excel打开乱码）
+        merged_data.to_csv(output_csv, index=False, encoding="utf-8-sig")
+        # 保存分月分项损益表（Excel格式）
+        pivot_df.to_excel(output_损益分月分项表, index=False)
+        # 保存税务四费表（Excel格式）
+        pivot_四费.to_excel(output_税务四费表, index=False, engine='openpyxl')
+        # 2. 用openpyxl加载文件，准备设置公式
+        wb = load_workbook(output_税务四费表)
+        ws = wb.active  # 获取当前工作表
+
+        # 3. 找到各列对应的Excel列索引（如：A=1, B=2, ...）
+        # 先获取表头行（第1行）的列名与列索引映射
+        col_index_map = {cell.value: cell.column_letter for cell in ws[1]}
+
+        # 4. 定义需要设置公式的费用类型（循环处理每个费用）
+        fee_types = ["销售费用", "管理费用", "研发费用", "财务费用"]
+        for fee in fee_types:
+            # 拼接各列名
+            subtotal_col = f"{fee}_小计"
+            adjust_col = f"{fee}_调整数"
+            approved_col = f"{fee}_审定数"
+
+            # 检查列是否存在（避免KeyError）
+            if subtotal_col not in col_index_map or adjust_col not in col_index_map or approved_col not in col_index_map:
+                log(f"[警告] {fee}的必要列不完整，跳过公式设置")
+                continue
+
+            # 获取列字母（如：销售费用_小计在D列 → "D"）
+            subtotal_letter = col_index_map[subtotal_col]
+            adjust_letter = col_index_map[adjust_col]
+            approved_letter = col_index_map[approved_col]
+
+            # 5. 为每一行设置公式：审定数 = 小计 + 调整数（从第2行开始，到最后一行）
+            max_row = ws.max_row  # 数据总行数（含表头）
+            for row in range(2, max_row + 1):  # 第1行是表头，从第2行开始
+                # 公式格式：=D2+F2（假设小计在D列，调整数在F列，当前行是2）
+                formula = f"={subtotal_letter}{row}+{adjust_letter}{row}"
+                ws[f"{approved_letter}{row}"].value = formula  # 设置公式
+
+        # 6. 保存修改（包含公式）
+        wb.save(output_税务四费表)
+        wb.close()
+
+        log(f"[完成] 打标数据：{output_csv}")
+        log(f"[完成] 分月分项损益表：{output_损益分月分项表}")
+        log(f"[完成] 税务四费表（含公式）：{output_税务四费表}")
+    except Exception as e:
+        raise TaggerError(f"保存文件失败：{e}，请检查文件是否被占用或路径是否存在")
+
+    progress(100, "打标处理完成！")
+    return {
+        "tagged_csv": output_csv,
+        "pl_report": output_损益分月分项表,
+        "tax_fee_report": output_税务四费表,
+    }

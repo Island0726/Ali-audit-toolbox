@@ -1,0 +1,77 @@
+# -*- coding: utf-8 -*-
+"""配比表记忆管理：把用户上传的配比表复制存档，启动时供"沿用上次"使用。"""
+from __future__ import annotations
+
+import json
+import shutil
+import datetime
+from pathlib import Path
+
+_MEMORY_ROOT = Path.home() / ".tbd_tagger"
+CONFIG_FILE_NAME = "config.json"
+KIND_ACCT = "acct"          # 科目代码汇总表
+KIND_INDEX = "index"        # 法人公司名称索引表
+KIND_DIRS = {KIND_ACCT: "科目代码汇总表", KIND_INDEX: "法人公司名称索引表"}
+
+
+def get_remember_dir() -> Path:
+    """记忆根目录（~/.tbd_tagger/），自动创建。"""
+    _MEMORY_ROOT.mkdir(parents=True, exist_ok=True)
+    return _MEMORY_ROOT
+
+
+def _config_path() -> Path:
+    return get_remember_dir() / CONFIG_FILE_NAME
+
+
+def _load_config() -> dict:
+    try:
+        if _config_path().exists():
+            with open(_config_path(), "r", encoding="utf-8") as f:
+                data = json.load(f)
+                if isinstance(data, dict):
+                    return data
+    except Exception:
+        pass
+    return {}
+
+
+def _save_config(cfg: dict) -> None:
+    try:
+        with open(_config_path(), "w", encoding="utf-8") as f:
+            json.dump(cfg, f, ensure_ascii=False, indent=2)
+    except Exception:
+        pass
+
+
+def remember_table(kind: str, src_path: Path) -> dict:
+    """把配比表文件复制到记忆目录，记录文件名与上传时间，返回记录 dict。"""
+    src_path = Path(src_path)
+    sub = get_remember_dir() / KIND_DIRS[kind]
+    sub.mkdir(parents=True, exist_ok=True)
+    stamp = datetime.datetime.now().strftime("%Y%m%d_%H%M%S")
+    dst = sub / f"{src_path.stem}_{stamp}{src_path.suffix}"
+    shutil.copy2(src_path, dst)
+    rec = {
+        "file_name": src_path.name,
+        "upload_time": datetime.datetime.now().strftime("%Y-%m-%d %H:%M:%S"),
+        "saved_path": str(dst),
+    }
+    cfg = _load_config()
+    cfg[kind] = rec
+    _save_config(cfg)
+    return rec
+
+
+def get_remembered(kind: str) -> dict | None:
+    cfg = _load_config()
+    rec = cfg.get(kind)
+    if rec and Path(rec.get("saved_path", "")).exists():
+        return rec
+    return None
+
+
+def clear_remembered(kind: str) -> None:
+    cfg = _load_config()
+    cfg.pop(kind, None)
+    _save_config(cfg)
