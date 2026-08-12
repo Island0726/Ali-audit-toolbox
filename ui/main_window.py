@@ -20,6 +20,7 @@ from ui.ali_journal_tool import AliCounterpartTool
 from ui.bankflow_tool import BankflowTool
 from ui.sample_tool import SampleTool
 from ui.tbd_tool import TBDTool
+from ui.tbd_merge_tool import TBDMergeTool
 
 
 # 各工具支持的拖放文件类型
@@ -46,6 +47,7 @@ class MainWindow(QMainWindow):
             {"name": "序时帐处理", "icon": "📋", "widget": JournalTool},
             {"name": "阿里TBD打标", "icon": "🏷️", "widget": TBDTool},
             {"name": "阿里TBD对方科目", "icon": "🔀", "widget": AliCounterpartTool},
+            {"name": "TBD合并汇总", "icon": "🧩", "widget": TBDMergeTool},
             {"name": "凭证抽查", "icon": "🎯", "widget": SampleTool},
             {"name": "多表汇总合并", "icon": "📊", "widget": None},
             {"name": "银行流水核对", "icon": "🏦", "widget": BankflowTool},
