@@ -134,6 +134,19 @@ class TestSampleRules:
         result = rule.sample(df, "借方金额")
         assert len(result) == 0
 
+    def test_date_rule_with_amount(self, sample_df):
+        """日期段 + 金额下限过滤"""
+        df = sample_df.copy()
+        df["__dt__"] = pd.to_datetime(df["日期"])
+        df["_month_"] = df["__dt__"].dt.to_period("M")
+        # 借方金额: 10000, 50000, 5000, 200000, 100
+        rule = DateRule(per_month_count=5, start_date="2024-01-01", end_date="2024-02-29",
+                        min_amount=10000)
+        result = rule.sample(df, "借方金额")
+        # 1-2月且金额>=10000: 10000, 50000, 200000 → 3 行，全抽(每月5笔>组内数)
+        assert len(result) == 3
+        assert (result["借方金额"].abs() >= 10000).all()
+
     def test_ratio_rule(self, sample_df):
         rule = RatioRule(percentage=0.5, min_count=1)
         result = rule.sample(sample_df, "借方金额")

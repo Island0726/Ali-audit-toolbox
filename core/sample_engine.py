@@ -149,15 +149,18 @@ class AmountRule(SampleRule):
 
 
 class DateRule(SampleRule):
-    """按日期抽样：可选日期段，段内每月均匀抽 N 笔
+    """按日期抽样：可选日期段 + 金额下限，段内每月均匀抽 N 笔
 
     start_date / end_date: 可选，格式 YYYY-MM-DD（如 2025-12-26）
+    min_amount: 可选，金额绝对值大于该值的才抽（留空/0 表示不限）
     """
-    def __init__(self, per_month_count: int, start_date: str = "", end_date: str = ""):
+    def __init__(self, per_month_count: int, start_date: str = "", end_date: str = "",
+                 min_amount: float = 0):
         super().__init__(mode="date")
         self.per_month_count = int(per_month_count)
         self.start_date = str(start_date or "").strip()
         self.end_date = str(end_date or "").strip()
+        self.min_amount = float(min_amount or 0)
 
     def _sample_one(self, df: pd.DataFrame, amount_col: str) -> pd.DataFrame:
         # 1. 日期段过滤
@@ -167,17 +170,19 @@ class DateRule(SampleRule):
             mask = pd.Series(True, index=df.index)
             dt = df["__dt__"]
             if self.start_date:
-                start = pd.to_datetime(self.start_date)
-                mask &= (dt >= start)
+                mask &= (dt >= pd.to_datetime(self.start_date))
             if self.end_date:
-                end = pd.to_datetime(self.end_date)
-                mask &= (dt <= end)
+                mask &= (dt <= pd.to_datetime(self.end_date))
             df = df[mask]
+
+        # 2. 金额下限过滤（按绝对值）
+        if self.min_amount > 0:
+            df = df[df[amount_col].abs() >= self.min_amount]
 
         if df.empty:
             return df.iloc[0:0]
 
-        # 2. 每月均匀抽 N 笔
+        # 3. 每月均匀抽 N 笔
         if "_month_" not in df.columns:
             return df.copy()
         per_month = int(self.per_month_count)
@@ -285,6 +290,7 @@ def build_sample_rule(mode: str, params: dict) -> SampleRule:
             per_month_count=params.get("per_month_count", 5),
             start_date=params.get("start_date", ""),
             end_date=params.get("end_date", ""),
+            min_amount=params.get("min_amount", 0),
         )
     if mode == "ratio":
         return RatioRule(

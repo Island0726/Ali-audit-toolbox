@@ -267,14 +267,14 @@ class SampleTool(QWidget):
         self.date_per_month = QLineEdit("5")
         date_layout.addRow("每月抽样笔数:", self.date_per_month)
         self.date_start = QLineEdit("")
-        self.date_start.setPlaceholderText("如 2025-12-26")
+        self.date_start.setPlaceholderText("YYYY-MM-DD，如 2025-12-26")
         self.date_end = QLineEdit("")
-        self.date_end.setPlaceholderText("如 2025-12-31")
+        self.date_end.setPlaceholderText("YYYY-MM-DD，如 2025-12-31")
         date_layout.addRow("开始日期:", self.date_start)
         date_layout.addRow("结束日期:", self.date_end)
-        date_hint = QLabel("日期格式：YYYY-MM-DD（如 2025-12-26）；留空表示不限制")
-        date_hint.setStyleSheet("color: #888;")
-        date_layout.addRow(date_hint)
+        self.date_amount = QLineEdit("")
+        self.date_amount.setPlaceholderText("如 100000，留空表示不限")
+        date_layout.addRow("金额大于:", self.date_amount)
         self.rule_params_stack.addWidget(date_widget)
 
         # 按比例 (idx 2)
@@ -640,6 +640,7 @@ class SampleTool(QWidget):
                     "per_month_count": int(self.date_per_month.text() or 0),
                     "start_date": self.date_start.text().strip(),
                     "end_date": self.date_end.text().strip(),
+                    "min_amount": float(self.date_amount.text() or 0),
                 }
             elif rule_mode == "ratio":
                 params = {
