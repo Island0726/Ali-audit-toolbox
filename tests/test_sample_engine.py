@@ -115,6 +115,25 @@ class TestSampleRules:
         # 1月 2 笔 + 2月 2 笔 + 3月 1 笔
         assert len(result) == 5
 
+    def test_date_rule_with_range(self, sample_df):
+        """按日期段过滤后再抽样"""
+        df = sample_df.copy()
+        df["__dt__"] = pd.to_datetime(df["日期"])
+        df["_month_"] = df["__dt__"].dt.to_period("M")
+        rule = DateRule(per_month_count=1, start_date="2024-01-01", end_date="2024-01-31")
+        result = rule.sample(df, "借方金额")
+        # 只留 1 月的数据（2 行），抽 1 笔
+        assert len(result) == 1
+
+    def test_date_rule_empty_range(self, sample_df):
+        """日期段无数据时返回空"""
+        df = sample_df.copy()
+        df["__dt__"] = pd.to_datetime(df["日期"])
+        df["_month_"] = df["__dt__"].dt.to_period("M")
+        rule = DateRule(per_month_count=1, start_date="2030-01-01", end_date="2030-01-31")
+        result = rule.sample(df, "借方金额")
+        assert len(result) == 0
+
     def test_ratio_rule(self, sample_df):
         rule = RatioRule(percentage=0.5, min_count=1)
         result = rule.sample(sample_df, "借方金额")

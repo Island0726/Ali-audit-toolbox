@@ -149,12 +149,35 @@ class AmountRule(SampleRule):
 
 
 class DateRule(SampleRule):
-    """按日期抽样：每月均匀抽 N 笔"""
-    def __init__(self, per_month_count: int):
+    """按日期抽样：可选日期段，段内每月均匀抽 N 笔
+
+    start_date / end_date: 可选，格式 YYYY-MM-DD（如 2025-12-26）
+    """
+    def __init__(self, per_month_count: int, start_date: str = "", end_date: str = ""):
         super().__init__(mode="date")
         self.per_month_count = int(per_month_count)
+        self.start_date = str(start_date or "").strip()
+        self.end_date = str(end_date or "").strip()
 
     def _sample_one(self, df: pd.DataFrame, amount_col: str) -> pd.DataFrame:
+        # 1. 日期段过滤
+        if self.start_date or self.end_date:
+            if "__dt__" not in df.columns:
+                return df.iloc[0:0]
+            mask = pd.Series(True, index=df.index)
+            dt = df["__dt__"]
+            if self.start_date:
+                start = pd.to_datetime(self.start_date)
+                mask &= (dt >= start)
+            if self.end_date:
+                end = pd.to_datetime(self.end_date)
+                mask &= (dt <= end)
+            df = df[mask]
+
+        if df.empty:
+            return df.iloc[0:0]
+
+        # 2. 每月均匀抽 N 笔
         if "_month_" not in df.columns:
             return df.copy()
         per_month = int(self.per_month_count)
@@ -258,7 +281,11 @@ def build_sample_rule(mode: str, params: dict) -> SampleRule:
             small_ratio=params.get("small_ratio", 0.1),
         )
     if mode == "date":
-        return DateRule(per_month_count=params.get("per_month_count", 5))
+        return DateRule(
+            per_month_count=params.get("per_month_count", 5),
+            start_date=params.get("start_date", ""),
+            end_date=params.get("end_date", ""),
+        )
     if mode == "ratio":
         return RatioRule(
             percentage=params.get("percentage", 0.05),
@@ -316,9 +343,11 @@ def execute_sampling(
     else:
         df["__净额__"] = 0.0
 
-    # 2. 添加月份列（按日期抽样用）
+    # 2. 添加月份/日期列（按日期抽样用）
     if config.date_col:
-        df["_month_"] = pd.to_datetime(df[config.date_col], errors="coerce").dt.to_period("M")
+        dt = pd.to_datetime(df[config.date_col], errors="coerce")
+        df["_month_"] = dt.dt.to_period("M")
+        df["__dt__"] = dt
 
     # 3. 科目过滤
     mask = config.subject_filter.apply(
