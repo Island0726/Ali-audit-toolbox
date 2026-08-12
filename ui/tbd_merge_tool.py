@@ -12,13 +12,33 @@ from pathlib import Path
 from PySide6.QtWidgets import (
     QWidget, QVBoxLayout, QHBoxLayout, QLabel, QLineEdit, QPushButton,
     QFileDialog, QMessageBox, QGroupBox, QListWidget, QProgressBar,
-    QTextEdit, QAbstractItemView,
+    QTextEdit, QAbstractItemView, QInputDialog,
 )
-from PySide6.QtCore import Signal
-from PySide6.QtGui import QColor
+from PySide6.QtCore import Signal, QObject
 
 from core.tbd_merge_engine import TBDMergeEngine
-from core.theme import ThemeMode, theme_manager
+
+
+class _MergeBridge(QObject):
+    """后台线程合并，信号桥回主线程"""
+    done = Signal(object)
+    failed = Signal(str)
+
+    def __init__(self, engine, files, log, parent=None):
+        super().__init__(parent)
+        self._engine = engine
+        self._files = files
+        self._log = log
+
+    def start(self):
+        threading.Thread(target=self._run, daemon=True).start()
+
+    def _run(self):
+        try:
+            result = self._engine.check_and_merge(self._files, log=self._log)
+            self.done.emit(result)
+        except Exception as e:
+            self.failed.emit(str(e))
 
 
 class TBDMergeTool(QWidget):
@@ -136,33 +156,70 @@ class TBDMergeTool(QWidget):
             return
         self.btn_check.setEnabled(False)
         self.btn_save_merged.setEnabled(False)
+        self._result = None
         self.log_text.clear()
         self._append_log("正在检查并合并...")
         self.progress.setVisible(True)
         self.progress.setRange(0, 0)
 
-        def work():
-            try:
-                self._result = self._engine.check_and_merge(
-                    self._tbd_files, log=lambda m: self._append_log(m))
-                # 合并完成，解锁保存按钮
-                self.btn_save_merged.setEnabled(True)
-            except Exception as e:
-                self._append_log(f"[❌] {e}")
-                QMessageBox.critical(self, "错误", str(e))
-            finally:
-                self.btn_check.setEnabled(True)
-                self.progress.setVisible(False)
-                self.status_message.emit("合并完成")
+        # 用信号桥把结果带回主线程（弹窗必须在主线程）
+        bridge = _MergeBridge(self._engine, self._tbd_files, self._append_log)
+        bridge.done.connect(self._on_merge_done)
+        bridge.failed.connect(self._on_merge_failed)
+        bridge.start()
 
-        threading.Thread(target=work, daemon=True).start()
+    def _on_merge_done(self, result):
+        self.progress.setVisible(False)
+        self.btn_check.setEnabled(True)
+        self._result = result
+
+        # 有异常（表头不一致/单据编号重复）→ 弹窗要求复核确认
+        warnings = [i for i in result.issues if i.issue_type in ("header", "duplicate")]
+        if warnings:
+            lines = "\n".join(f"• {i.file}: {i.detail}" for i in warnings[:10])
+            if len(warnings) > 10:
+                lines += f"\n... 共 {len(warnings)} 条警告"
+            reply = QMessageBox.warning(
+                self, "需要复核确认",
+                f"检查发现 {len(warnings)} 个问题:\n\n{lines}\n\n"
+                f"是否确认继续合并？（共 {result.total_rows} 行）",
+                QMessageBox.Yes | QMessageBox.No,
+            )
+            if reply != QMessageBox.Yes:
+                self._append_log("[❌] 用户取消合并")
+                self._result = None
+                self.btn_save_merged.setEnabled(False)
+                self.status_message.emit("已取消合并")
+                return
+
+        self.btn_save_merged.setEnabled(True)
+        self.status_message.emit(f"合并完成: {result.total_rows} 行")
+
+    def _on_merge_failed(self, msg):
+        self.progress.setVisible(False)
+        self.btn_check.setEnabled(True)
+        self.btn_save_merged.setEnabled(False)
+        self._append_log(f"[❌] {msg}")
+        QMessageBox.critical(self, "错误", msg)
+        self.status_message.emit("合并失败")
 
     def _on_save_merged(self):
         if self._result is None or self._result.merged_df is None:
             QMessageBox.warning(self, "提示", "请先执行检查并合并")
             return
+
+        # 先让用户输入文件名
+        name, ok = QInputDialog.getText(
+            self, "输入文件名",
+            "汇总文件名（不含扩展名）:",
+            text="TBD汇总"
+        )
+        if not ok or not name.strip():
+            return
+        filename = name.strip()
+
         path, selected_filter = QFileDialog.getSaveFileName(
-            self, "保存汇总文件", "TBD汇总.xlsx",
+            self, "保存汇总文件", f"{filename}.xlsx",
             "Excel 文件 (*.xlsx);;CSV 文件 (*.csv)")
         if not path:
             return
