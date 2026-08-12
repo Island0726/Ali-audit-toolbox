@@ -71,7 +71,7 @@ class TestThemeManager:
 
     def test_text_color_adapts_to_theme(self, qapp):
         from core.theme import get_text_color
-        from PySide6.QtGui import QColor
+        
         theme_manager.apply(ThemeMode.LIGHT)
         light = get_text_color()
         theme_manager.apply(ThemeMode.DARK)

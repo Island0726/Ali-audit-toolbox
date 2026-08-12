@@ -5,8 +5,8 @@ import pytest
 import pandas as pd
 
 from core.sample_engine import (
-    SubjectFilter, SpecificFilter, TopLevelFilter, FuzzyFilter,
-    build_subject_filter, SampleRule, AmountRule, DateRule, RatioRule,
+    SpecificFilter, TopLevelFilter, FuzzyFilter,
+    build_subject_filter, AmountRule, DateRule, RatioRule,
     MaxCountRule, ExtremeRule, CutoffRule, FullRule,
     build_sample_rule, SampleConfig, execute_sampling,
 )

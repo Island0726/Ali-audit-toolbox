@@ -267,7 +267,7 @@ class ThemeManager:
     def _detect_system(self) -> ThemeMode:
         """检测系统主题（macOS / Windows / Linux）"""
         try:
-            from PySide6.QtGui import QStyleHints
+
             scheme = QGuiApplication.styleHints().colorScheme()
             if scheme == Qt.ColorScheme.Dark:
                 return ThemeMode.DARK

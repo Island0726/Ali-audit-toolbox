@@ -7,10 +7,10 @@ from __future__ import annotations
 
 import os
 import threading
-from pathlib import Path
+
 
 from PySide6.QtWidgets import (
-    QWidget, QVBoxLayout, QHBoxLayout, QLabel, QLineEdit, QPushButton,
+    QWidget, QVBoxLayout, QHBoxLayout, QLabel, QPushButton,
     QFileDialog, QMessageBox, QGroupBox, QListWidget, QProgressBar,
     QTextEdit, QAbstractItemView, QInputDialog,
 )

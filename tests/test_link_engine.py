@@ -5,7 +5,7 @@ import os
 import tempfile
 import pytest
 import openpyxl
-from core.link_engine import LinkEngine, LinkInfo, LinkOccurrence
+from core.link_engine import LinkEngine
 
 
 class TestLinkEngine:

@@ -1,7 +1,6 @@
 """拖放支持测试"""
 from __future__ import annotations
 
-import os
 import pytest
 from PySide6.QtWidgets import QApplication
 

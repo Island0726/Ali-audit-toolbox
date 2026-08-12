@@ -5,7 +5,7 @@ import os
 import tempfile
 import pytest
 from PySide6.QtWidgets import QApplication
-from PySide6.QtCore import Qt
+
 
 _app = None
 

@@ -1,7 +1,6 @@
 """阿里序时帐对方科目 — 冒烟测试"""
 from __future__ import annotations
 
-import tempfile
 import os
 import pandas as pd
 import pytest

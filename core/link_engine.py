@@ -407,11 +407,9 @@ class LinkEngine:
         self, fp: str, replacements: dict[str, str], breaks: set[str]
     ) -> tuple[int, int]:
         """修改 xlsx ZIP 中的 externalLink*.xml.rels 中的 Target 路径。
-        
         返回 (replaced_count, broken_count)。
         """
         import shutil as _shutil
-        from io import BytesIO
 
         r_count = 0
         b_count = 0

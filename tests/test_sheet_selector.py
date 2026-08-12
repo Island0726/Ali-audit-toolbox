@@ -1,10 +1,8 @@
 """工作表选择 + 智能 sheet 工具测试"""
 from __future__ import annotations
 
-import os
-import tempfile
 import pytest
-import pandas as pd
+
 from openpyxl import Workbook
 
 from core.utils import (

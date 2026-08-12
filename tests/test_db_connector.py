@@ -1,7 +1,6 @@
 """数据库连接器测试"""
 from __future__ import annotations
 
-import pytest
 from core.db_connector import DBConfig, DBConnector
 
 

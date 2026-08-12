@@ -12,7 +12,7 @@ def qapp():
 
 class TestTBDModules:
     def test_tagger_import(self):
-        from core.tbd_tagger import tag_tbd, TaggerError
+        from core.tbd_tagger import tag_tbd
         assert callable(tag_tbd)
 
     def test_splitter_import(self):

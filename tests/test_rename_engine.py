@@ -8,7 +8,6 @@ from core.rename_engine import (
     RenameEngine,
     FileInfo,
     RenamePreviewItem,
-    RenameResult,
 )
 
 

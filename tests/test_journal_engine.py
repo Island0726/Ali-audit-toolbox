@@ -1,8 +1,6 @@
 """JournalEngine 单元测试"""
 from __future__ import annotations
 
-import tempfile
-import os
 import pandas as pd
 import pytest
 

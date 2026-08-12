@@ -2,12 +2,11 @@
 from __future__ import annotations
 
 import os
-import tempfile
 import pytest
 import pandas as pd
-from openpyxl import Workbook
 
-from core.tbd_merge_engine import TBDMergeEngine, MergeResult
+
+from core.tbd_merge_engine import TBDMergeEngine
 
 
 def _make_tbd(tmp_path, name, rows, header=None):
