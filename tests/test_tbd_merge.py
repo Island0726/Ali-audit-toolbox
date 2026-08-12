@@ -104,3 +104,47 @@ class TestTBDMerge:
         engine = TBDMergeEngine()
         with pytest.raises(Exception):
             engine.check_and_merge([])
+
+    def test_csv_support(self, tmp_path):
+        """支持 CSV 文件"""
+        df = pd.DataFrame({
+            "会计科目代码": ["1001"],
+            "项目描述": ["总账专用"],
+            "公司描述": ["阿里有限公司"],
+            "日记帐行号": [1],
+            "本币借项发生额": ["100"],
+            "本币贷项发生额": ["0"],
+            "单据编号": ["000001"],
+        })
+        csv_path = tmp_path / "a.csv"
+        df.to_csv(str(csv_path), index=False, encoding="utf-8-sig")
+
+        engine = TBDMergeEngine()
+        result = engine.check_and_merge([str(csv_path)])
+        assert result.total_rows == 1
+        assert result.doc_col == "单据编号"
+
+    def test_save_as_csv(self, tmp_path):
+        """保存为 CSV（大数据量场景）"""
+        df = pd.DataFrame({
+            "会计科目代码": ["1001"], "单据编号": ["000001"],
+        })
+        f = _make_tbd(tmp_path, "a.xlsx", [["1001", "总账专用", "阿里有限公司", 1, "100", "0", "000001"]])
+        engine = TBDMergeEngine()
+        result = engine.check_and_merge([f])
+        out = tmp_path / "merged.csv"
+        engine.merge_to_file(result, str(out))
+        assert os.path.exists(out)
+        df2 = pd.read_csv(out)
+        assert len(df2) == 1
+
+    def test_save_as_excel(self, tmp_path):
+        """保存为 Excel"""
+        f = _make_tbd(tmp_path, "a.xlsx", [["1001", "总账专用", "阿里有限公司", 1, "100", "0", "000001"]])
+        engine = TBDMergeEngine()
+        result = engine.check_and_merge([f])
+        out = tmp_path / "merged.xlsx"
+        engine.merge_to_file(result, str(out))
+        assert os.path.exists(out)
+        df2 = pd.read_excel(out)
+        assert len(df2) == 1
