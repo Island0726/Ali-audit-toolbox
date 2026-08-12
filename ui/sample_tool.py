@@ -698,6 +698,10 @@ class SampleTool(QWidget):
             return
         try:
             df = self._result_df
+            # 按日期排序
+            if "日期" in df.columns:
+                df["_sort_dt_"] = pd.to_datetime(df["日期"], errors="coerce")
+                df = df.sort_values("_sort_dt_").drop(columns=["_sort_dt_"])
             if "一级科目" in df.columns:
                 # 按一级科目分 sheet 保存
                 with pd.ExcelWriter(save_path, engine='openpyxl') as writer:
