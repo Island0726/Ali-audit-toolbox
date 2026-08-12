@@ -108,10 +108,6 @@ class HierarchyRule:
             cumulative.append("")
         return cumulative[:4]
 
-    def split_code(self, code: str) -> list[str]:
-        """旧接口：拆分返回代码本身（保留兼容）"""
-        return self.level_codes(code)
-
     def resolve_name(self, code: str) -> str:
         """查代码对应的名称（找不到则返回代码本身）"""
         if not code:

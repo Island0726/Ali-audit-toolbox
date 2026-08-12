@@ -10,7 +10,6 @@ from PySide6.QtWidgets import (
     QCheckBox, QTextEdit, QStackedWidget, QGridLayout, QSplitter,
 )
 from PySide6.QtCore import Qt, Signal, QTimer, QSettings
-from PySide6.QtGui import QColor
 
 from core.sample_engine import (
     build_subject_filter, build_sample_rule, SampleConfig, execute_sampling,
@@ -19,7 +18,7 @@ from core.sample_engine import (
 from core.journal_engine import JournalEngine
 from core.utils import smart_header_row, find_best_sheet
 from core.sheet_selector import SheetSelector
-from core.theme import ThemeMode, theme_manager
+from core.theme import PRIMARY_BUTTON_STYLE
 from core.db_connector import DBConfig, DBConnector
 
 
@@ -128,29 +127,11 @@ class SampleTool(QWidget):
         self.db_where.setPlaceholderText("可选: WHERE 过滤条件（如 date >= '2025-01-01'）")
         self.btn_db_test = QPushButton("测试连接")
         self.btn_db_test.clicked.connect(self._on_db_test)
-        self.btn_db_test.setStyleSheet("""
-            QPushButton:enabled {
-                background-color: #2d6a4f; color: white; font-weight: bold;
-                border-radius: 4px; padding: 6px 16px;
-            }
-            QPushButton:disabled {
-                background-color: #ccc; color: #888;
-                border-radius: 4px; padding: 6px 16px;
-            }
-        """)
+        self.btn_db_test.setStyleSheet(PRIMARY_BUTTON_STYLE)
         self.btn_db_load = QPushButton("连接并加载")
         self.btn_db_load.clicked.connect(self._on_db_load)
         self.btn_db_load.setEnabled(False)
-        self.btn_db_load.setStyleSheet("""
-            QPushButton:enabled {
-                background-color: #2d6a4f; color: white; font-weight: bold;
-                border-radius: 4px; padding: 6px 16px;
-            }
-            QPushButton:disabled {
-                background-color: #ccc; color: #888;
-                border-radius: 4px; padding: 6px 16px;
-            }
-        """)
+        self.btn_db_load.setStyleSheet(PRIMARY_BUTTON_STYLE)
         self.label_db_status = QLabel("")
         self.label_db_status.setStyleSheet("color: gray;")
 
@@ -332,16 +313,7 @@ class SampleTool(QWidget):
         self.btn_run = QPushButton("🔍 执行抽样")
         self.btn_run.setMinimumHeight(36)
         self.btn_run.clicked.connect(self._on_run)
-        self.btn_run.setStyleSheet("""
-            QPushButton:enabled {
-                background-color: #2d6a4f; color: white; font-weight: bold;
-                border-radius: 6px;
-            }
-            QPushButton:disabled {
-                background-color: #ccc; color: #888;
-                border-radius: 6px;
-            }
-        """)
+        self.btn_run.setStyleSheet(PRIMARY_BUTTON_STYLE)
         self.btn_save = QPushButton("💾 保存底稿")
         self.btn_save.setMinimumHeight(36)
         self.btn_save.setEnabled(False)
@@ -712,33 +684,8 @@ class SampleTool(QWidget):
             traceback.print_exc()
 
     def _populate_preview(self, df: pd.DataFrame) -> None:
-        df_show = df.head(50)
-        cols = list(df_show.columns)
-        self.preview_table.setColumnCount(len(cols))
-        self.preview_table.setHorizontalHeaderLabels(cols)
-        self.preview_table.setRowCount(len(df_show))
-
-        for r in range(len(df_show)):
-            for c, col in enumerate(cols):
-                val = df_show.iloc[r, c]
-                if pd.isna(val):
-                    text = ""
-                elif col == "金额":
-                    text = f"{float(val):,.2f}"
-                else:
-                    text = str(val)
-                item = QTableWidgetItem(text)
-                color = QColor(0, 0, 0) if theme_manager.current_effective() != ThemeMode.DARK else QColor("#f0f0f0")
-                item.setForeground(color)
-                f = item.font()
-                f.setBold(True)
-                item.setFont(f)
-                self.preview_table.setItem(r, c, item)
-
-        self.preview_table.resizeColumnsToContents()
-        for c in range(len(cols)):
-            if self.preview_table.columnWidth(c) > 250:
-                self.preview_table.setColumnWidth(c, 250)
+        from core.theme import populate_table
+        populate_table(self.preview_table, df, max_rows=50, amount_col="金额")
 
     def _on_save(self) -> None:
         if not hasattr(self, "_result_df") or self._result_df is None:

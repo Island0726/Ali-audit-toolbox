@@ -249,18 +249,9 @@ class MainWindow(QMainWindow):
         self.status_bar.showMessage(message)
 
 
-class NoWheelComboBox(QComboBox):
-    """禁用滚轮的 QComboBox — 收合状态下滚轮不会改变选中项"""
-    def wheelEvent(self, event):
-        if not self.view().isVisible():
-            return  # 吞掉滚轮
-        super().wheelEvent(event)
-
-
-# ── 全局替换 QComboBox: QApplication 创建后自动将所有 QComboBox 替换为 NoWheelComboBox ──
+# ── 全局禁用 QComboBox 滚轮响应 ──
 
 def install_no_wheel_combos(app):
-    """在 app 上安装工厂，使所有新建的 QComboBox 都变成 NoWheelComboBox"""
     # 使用事件过滤器方案（兼容所有已创建的 QComboBox）
     class Filter(QObject):
         def eventFilter(self, obj, event):

@@ -105,3 +105,27 @@ def _read_raw(file_path: str, **kwargs) -> pd.DataFrame:
                 continue
         return pd.read_csv(file_path, dtype=str, **kwargs)
     return pd.read_excel(file_path, sheet_name=sheet_name, dtype=str, **kwargs) if sheet_name else pd.read_excel(file_path, dtype=str, **kwargs)
+
+
+def read_table_file(path: str, sheet: str | None = None, header_row: int = 0) -> pd.DataFrame:
+    """统一读取 Excel/CSV 文件（UI 层公共函数）
+
+    支持 .xlsx/.xls/.xlsm/.csv，自动尝试多种编码。
+    """
+    if path.lower().endswith(('.xlsx', '.xls', '.xlsm')):
+        if sheet:
+            df = pd.read_excel(path, sheet_name=sheet, header=header_row, dtype=str)
+        else:
+            df = pd.read_excel(path, header=header_row, dtype=str)
+    else:
+        for enc in ["utf-8-sig", "utf-8", "gbk", "gb18030"]:
+            try:
+                df = pd.read_csv(path, header=header_row, dtype=str, encoding=enc)
+                break
+            except UnicodeDecodeError:
+                continue
+        else:
+            df = pd.read_csv(path, header=header_row, dtype=str)
+    df = df.dropna(how="all").dropna(axis=1, how="all")
+    df.columns = [str(c).strip() for c in df.columns]
+    return df

@@ -15,6 +15,7 @@ import pandas as pd
 
 from core.rename_engine import RenameEngine, RenamePreviewItem
 from core.sheet_selector import SheetSelector
+from core.theme import PRIMARY_BUTTON_STYLE
 
 
 class RenameTool(QWidget):
@@ -156,16 +157,7 @@ class RenameTool(QWidget):
         self.btn_execute = QPushButton("▶ 执行重命名")
         self.btn_execute.setMinimumHeight(36)
         self.btn_execute.setEnabled(False)
-        self.btn_execute.setStyleSheet("""
-            QPushButton:enabled {
-                background-color: #2d6a4f; color: white; font-weight: bold;
-                border-radius: 6px;
-            }
-            QPushButton:disabled {
-                background-color: #ccc; color: #888;
-                border-radius: 6px;
-            }
-        """)
+        self.btn_execute.setStyleSheet(PRIMARY_BUTTON_STYLE)
         self.btn_execute.clicked.connect(self._on_execute)
 
         self.progress_bar = QProgressBar()

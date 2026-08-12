@@ -13,12 +13,11 @@ from PySide6.QtWidgets import (
     QGroupBox, QComboBox, QFormLayout, QSplitter,
 )
 from PySide6.QtCore import Qt, Signal
-from PySide6.QtGui import QColor
 
 from core.journal_engine import JournalEngine, ColumnMapping
 from core.utils import smart_header_row, find_best_sheet
 from core.sheet_selector import SheetSelector
-from core.theme import ThemeMode, theme_manager
+from core.theme import PRIMARY_BUTTON_STYLE
 
 
 class AliCounterpartTool(QWidget):
@@ -74,16 +73,7 @@ class AliCounterpartTool(QWidget):
         self.btn_run = QPushButton("▶ 计算对方科目")
         self.btn_run.setMinimumHeight(36)
         self.btn_run.clicked.connect(self._on_run)
-        self.btn_run.setStyleSheet("""
-            QPushButton:enabled {
-                background-color: #2d6a4f; color: white; font-weight: bold;
-                border-radius: 6px;
-            }
-            QPushButton:disabled {
-                background-color: #ccc; color: #888;
-                border-radius: 6px;
-            }
-        """)
+        self.btn_run.setStyleSheet(PRIMARY_BUTTON_STYLE)
         self.btn_save = QPushButton("💾 保存到文件")
         self.btn_save.setMinimumHeight(36)
         self.btn_save.setEnabled(False)
@@ -251,26 +241,8 @@ class AliCounterpartTool(QWidget):
             QMessageBox.critical(self, "计算失败", str(e))
 
     def _populate_preview(self, df: pd.DataFrame) -> None:
-        df_show = df.head(50)
-        cols = list(df_show.columns)
-        self.preview_table.setColumnCount(len(cols))
-        self.preview_table.setHorizontalHeaderLabels(cols)
-        self.preview_table.setRowCount(len(df_show))
-
-        dark = theme_manager.current_effective() == ThemeMode.DARK
-        for r in range(len(df_show)):
-            for c, col in enumerate(cols):
-                val = df_show.iloc[r, c]
-                text = "" if pd.isna(val) else str(val)
-                item = QTableWidgetItem(text)
-                item.setForeground(QColor(0, 0, 0) if not dark else QColor("#f0f0f0"))
-                item.setToolTip(text)
-                self.preview_table.setItem(r, c, item)
-
-        self.preview_table.resizeColumnsToContents()
-        for c in range(len(cols)):
-            if self.preview_table.columnWidth(c) > 250:
-                self.preview_table.setColumnWidth(c, 250)
+        from core.theme import populate_table
+        populate_table(self.preview_table, df, max_rows=50)
 
     def _on_save(self) -> None:
         if not hasattr(self, "_result_df") or self._result_df is None:

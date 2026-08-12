@@ -11,7 +11,7 @@ from PySide6.QtWidgets import (
 from PySide6.QtCore import Signal
 
 from core.link_engine import LinkEngine, LinkInfo
-from core.theme import get_text_color
+from core.theme import PRIMARY_BUTTON_STYLE, get_text_color
 
 
 class RadioGroup(QWidget):
@@ -89,16 +89,7 @@ class LinkTool(QWidget):
         self.btn_scan.setMinimumHeight(36)
         self.btn_scan.clicked.connect(self._on_scan)
         self.btn_scan.setEnabled(False)
-        self.btn_scan.setStyleSheet("""
-            QPushButton:enabled {
-                background-color: #2d6a4f; color: white; font-weight: bold;
-                border-radius: 6px;
-            }
-            QPushButton:disabled {
-                background-color: #ccc; color: #888;
-                border-radius: 6px;
-            }
-        """)
+        self.btn_scan.setStyleSheet(PRIMARY_BUTTON_STYLE)
         self.label_scan_result = QLabel("")
         self.label_scan_result.setStyleSheet("color: gray;")
         scan_row.addWidget(self.btn_scan)
@@ -130,16 +121,7 @@ class LinkTool(QWidget):
         self.btn_execute = QPushButton("▶ 执行替换")
         self.btn_execute.setMinimumHeight(36)
         self.btn_execute.setEnabled(False)
-        self.btn_execute.setStyleSheet("""
-            QPushButton:enabled {
-                background-color: #2d6a4f; color: white; font-weight: bold;
-                border-radius: 6px;
-            }
-            QPushButton:disabled {
-                background-color: #ccc; color: #888;
-                border-radius: 6px;
-            }
-        """)
+        self.btn_execute.setStyleSheet(PRIMARY_BUTTON_STYLE)
         self.btn_execute.clicked.connect(self._on_execute)
 
         self.progress_bar = QProgressBar()

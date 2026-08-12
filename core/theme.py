@@ -11,6 +11,7 @@ from enum import Enum
 
 from PySide6.QtCore import Qt, QTimer
 from PySide6.QtGui import QPalette, QColor, QGuiApplication
+from PySide6.QtWidgets import QTableWidgetItem
 from PySide6.QtWidgets import QApplication
 
 
@@ -308,6 +309,17 @@ class ThemeManager:
             self._apply_effective(current)
 
 
+PRIMARY_BUTTON_STYLE = """
+    QPushButton:enabled {
+        background-color: #2d6a4f; color: white; font-weight: bold;
+        border-radius: 6px;
+    }
+    QPushButton:disabled {
+        background-color: #ccc; color: #888;
+        border-radius: 6px;
+    }
+"""
+
 # 全局单例
 theme_manager = ThemeManager()
 
@@ -331,3 +343,40 @@ def get_warning_bg_color() -> QColor:
     if theme_manager.current_effective() == ThemeMode.DARK:
         return QColor("#5a3a1e")  # 深棕
     return QColor("#fff5e6")  # 浅橙
+
+
+def populate_table(table, df, max_rows: int = 50, amount_col: str = ""):
+    """填充 QTableWidget 预览表格（公共函数）
+
+    Args:
+        table: QTableWidget 实例
+        df: 要显示的 DataFrame
+        max_rows: 最多显示行数
+        amount_col: 金额列名（自动格式化为千分位）
+    """
+    import pandas as pd
+    df_show = df.head(max_rows)
+    cols = list(df_show.columns)
+    table.setColumnCount(len(cols))
+    table.setHorizontalHeaderLabels(cols)
+    table.setRowCount(len(df_show))
+
+    dark = theme_manager.current_effective() == ThemeMode.DARK
+    for r in range(len(df_show)):
+        for c, col in enumerate(cols):
+            val = df_show.iloc[r, c]
+            if pd.isna(val):
+                text = ""
+            elif amount_col and col == amount_col:
+                text = f"{float(val):,.2f}"
+            else:
+                text = str(val)
+            item = QTableWidgetItem(text)
+            item.setForeground(QColor(0, 0, 0) if not dark else QColor("#f0f0f0"))
+            item.setToolTip(text)
+            table.setItem(r, c, item)
+
+    table.resizeColumnsToContents()
+    for c in range(len(cols)):
+        if table.columnWidth(c) > 250:
+            table.setColumnWidth(c, 250)

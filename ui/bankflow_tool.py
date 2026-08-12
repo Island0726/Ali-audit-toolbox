@@ -16,7 +16,7 @@ from core.bankflow_engine import (
     GLConfig, BankConfig, GLProcessor, BankProcessor, ReconciliationEngine,
 )
 from core.utils import smart_header_row
-from core.theme import get_text_color, get_warning_bg_color
+from core.theme import PRIMARY_BUTTON_STYLE, get_warning_bg_color
 from core.sheet_selector import SheetSelector
 from core.utils import smart_header_row, find_best_sheet
 import pandas as pd
@@ -144,16 +144,7 @@ class BankflowTool(QWidget):
         self.btn_run = QPushButton("🚀 开始核对")
         self.btn_run.setMinimumHeight(36)
         self.btn_run.clicked.connect(self._on_run)
-        self.btn_run.setStyleSheet("""
-            QPushButton:enabled {
-                background-color: #2d6a4f; color: white; font-weight: bold;
-                border-radius: 6px;
-            }
-            QPushButton:disabled {
-                background-color: #ccc; color: #888;
-                border-radius: 6px;
-            }
-        """)
+        self.btn_run.setStyleSheet(PRIMARY_BUTTON_STYLE)
         self.btn_save = QPushButton("💾 保存核对底稿")
         self.btn_save.setMinimumHeight(36)
         self.btn_save.setEnabled(False)
@@ -408,33 +399,19 @@ class BankflowTool(QWidget):
             traceback.print_exc()
 
     def _populate_detail(self, df: pd.DataFrame) -> None:
-        if df.empty:
-            self.detail_table.setRowCount(0)
-            self.detail_table.setColumnCount(0)
-            return
-
-        # 限前 500 行展示
-        df_show = df.head(500)
-        cols = list(df_show.columns)
-        self.detail_table.setColumnCount(len(cols))
-        self.detail_table.setHorizontalHeaderLabels(cols)
-        self.detail_table.setRowCount(len(df_show))
-
-        for r in range(len(df_show)):
-            for c, col in enumerate(cols):
-                val = str(df_show.iloc[r, c]) if pd.notna(df_show.iloc[r, c]) else ""
-                item = QTableWidgetItem(val)
-                item.setForeground(get_text_color())
-                # 已匹配行 vs 未匹配行用不同颜色
-                status = str(df_show.iloc[r].get("核对状态", ""))
+        from core.theme import populate_table
+        populate_table(self.detail_table, df, max_rows=500)
+        # 标记未匹配行背景色
+        if "核对状态" in df.columns:
+            from core.theme import get_warning_bg_color
+            bg = get_warning_bg_color()
+            for r in range(min(len(df), 500)):
+                status = str(df.iloc[r].get("核对状态", ""))
                 if "未匹配" in status:
-                    item.setBackground(get_warning_bg_color())
-                self.detail_table.setItem(r, c, item)
-
-        self.detail_table.resizeColumnsToContents()
-        for c in range(len(cols)):
-            if self.detail_table.columnWidth(c) > 200:
-                self.detail_table.setColumnWidth(c, 200)
+                    for c in range(self.detail_table.columnCount()):
+                        item = self.detail_table.item(r, c)
+                        if item:
+                            item.setBackground(bg)
 
     def _on_save(self) -> None:
         if not hasattr(self, "_detail_df") or self._detail_df is None:

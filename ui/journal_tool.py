@@ -15,7 +15,7 @@ from core.journal_engine import (
     ColumnMapping,
     HierarchyRule,
 )
-from core.theme import get_text_color
+from core.theme import PRIMARY_BUTTON_STYLE
 from core.sheet_selector import SheetSelector
 from core.utils import find_best_sheet
 
@@ -358,25 +358,8 @@ class JournalTool(QWidget):
             self.btn_save.setEnabled(False)
 
     def _populate_preview(self, df: pd.DataFrame) -> None:
-        preview = df.head(20)
-        cols = list(preview.columns)
-        self.preview_table.setColumnCount(len(cols))
-        self.preview_table.setHorizontalHeaderLabels(cols)
-        self.preview_table.setRowCount(len(preview))
-
-        for r in range(len(preview)):
-            for c, col in enumerate(cols):
-                val = str(preview.iloc[r, c]) if pd.notna(preview.iloc[r, c]) else ""
-                item = QTableWidgetItem(val)
-                item.setForeground(get_text_color())
-                self.preview_table.setItem(r, c, item)
-
-        # 自动列宽
-        self.preview_table.resizeColumnsToContents()
-        # 限制最大列宽以避免长文本撑大界面
-        for c in range(len(cols)):
-            if self.preview_table.columnWidth(c) > 300:
-                self.preview_table.setColumnWidth(c, 300)
+        from core.theme import populate_table
+        populate_table(self.preview_table, df, max_rows=20)
 
     def _on_save(self) -> None:
         if not hasattr(self, "_result_df") or self._result_df is None:
