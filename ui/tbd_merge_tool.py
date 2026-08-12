@@ -174,15 +174,25 @@ class TBDMergeTool(QWidget):
         self._result = result
 
         # 有异常（表头不一致/单据编号重复）→ 弹窗要求复核确认
-        warnings = [i for i in result.issues if i.issue_type in ("header", "duplicate")]
-        if warnings:
-            lines = "\n".join(f"• {i.file}: {i.detail}" for i in warnings[:10])
-            if len(warnings) > 10:
-                lines += f"\n... 共 {len(warnings)} 条警告"
+        header_issues = [i for i in result.issues if i.issue_type == "header"]
+        dup_nums = result.duplicated_numbers
+        if header_issues or dup_nums:
+            sections = []
+            if header_issues:
+                h_lines = "\n".join(f"• {i.file}: {i.detail}" for i in header_issues[:5])
+                if len(header_issues) > 5:
+                    h_lines += f"\n... 共 {len(header_issues)} 个文件表头不一致"
+                sections.append(f"【表头不一致】\n{h_lines}")
+            if dup_nums:
+                shown = "、".join(dup_nums[:30])
+                if len(dup_nums) > 30:
+                    shown += f" 等共 {len(dup_nums)} 个"
+                sections.append(f"【单据编号重复】共 {len(dup_nums)} 个:\n{shown}")
+
             reply = QMessageBox.warning(
                 self, "需要复核确认",
-                f"检查发现 {len(warnings)} 个问题:\n\n{lines}\n\n"
-                f"是否确认继续合并？（共 {result.total_rows} 行）",
+                f"检查发现以下问题:\n\n" + "\n\n".join(sections)
+                + f"\n\n是否确认继续合并？（共 {result.total_rows} 行）",
                 QMessageBox.Yes | QMessageBox.No,
             )
             if reply != QMessageBox.Yes:
