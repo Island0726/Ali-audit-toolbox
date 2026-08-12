@@ -149,15 +149,33 @@ class AmountRule(SampleRule):
 
 
 class DateRule(SampleRule):
-    """按日期抽样：可选日期段 + 金额下限，段内每月均匀抽 N 笔
-
-    start_date / end_date: 可选，格式 YYYY-MM-DD（如 2025-12-26）
-    min_amount: 可选，金额绝对值大于该值的才抽（留空/0 表示不限）
-    """
-    def __init__(self, per_month_count: int, start_date: str = "", end_date: str = "",
-                 min_amount: float = 0):
+    """按日期抽样（凭证检查用）：每月均匀抽 N 笔"""
+    def __init__(self, per_month_count: int):
         super().__init__(mode="date")
         self.per_month_count = int(per_month_count)
+
+    def _sample_one(self, df: pd.DataFrame, amount_col: str) -> pd.DataFrame:
+        if "_month_" not in df.columns:
+            return df.copy()
+        per_month = int(self.per_month_count)
+        if per_month <= 0:
+            return df.copy()
+        result = []
+        for month, group in df.groupby("_month_"):
+            n = min(per_month, len(group))
+            result.append(group.sample(n=n, random_state=42))
+        return pd.concat(result, ignore_index=True) if result else df.iloc[0:0]
+
+
+class CutoffRule(SampleRule):
+    """截止测试：按日期段 + 金额下限过滤，返回全部匹配行
+
+    用于审计截止测试（如年末前后 3 天 + 金额大于重要性水平）。
+    start_date / end_date: 格式 YYYY-MM-DD（如 2025-12-26）
+    min_amount: 金额绝对值下限，留空/0 表示不限
+    """
+    def __init__(self, start_date: str = "", end_date: str = "", min_amount: float = 0):
+        super().__init__(mode="cutoff")
         self.start_date = str(start_date or "").strip()
         self.end_date = str(end_date or "").strip()
         self.min_amount = float(min_amount or 0)
@@ -179,20 +197,8 @@ class DateRule(SampleRule):
         if self.min_amount > 0:
             df = df[df[amount_col].abs() >= self.min_amount]
 
-        if df.empty:
-            return df.iloc[0:0]
-
-        # 3. 每月均匀抽 N 笔
-        if "_month_" not in df.columns:
-            return df.copy()
-        per_month = int(self.per_month_count)
-        if per_month <= 0:
-            return df.copy()
-        result = []
-        for month, group in df.groupby("_month_"):
-            n = min(per_month, len(group))
-            result.append(group.sample(n=n, random_state=42))
-        return pd.concat(result, ignore_index=True) if result else df.iloc[0:0]
+        # 3. 全部返回（不做每月分组）
+        return df
 
 
 class RatioRule(SampleRule):
@@ -286,8 +292,9 @@ def build_sample_rule(mode: str, params: dict) -> SampleRule:
             small_ratio=params.get("small_ratio", 0.1),
         )
     if mode == "date":
-        return DateRule(
-            per_month_count=params.get("per_month_count", 5),
+        return DateRule(per_month_count=params.get("per_month_count", 5))
+    if mode == "cutoff":
+        return CutoffRule(
             start_date=params.get("start_date", ""),
             end_date=params.get("end_date", ""),
             min_amount=params.get("min_amount", 0),

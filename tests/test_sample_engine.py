@@ -7,7 +7,7 @@ import pandas as pd
 from core.sample_engine import (
     SubjectFilter, SpecificFilter, TopLevelFilter, FuzzyFilter,
     build_subject_filter, SampleRule, AmountRule, DateRule, RatioRule,
-    MaxCountRule, ExtremeRule, FullRule,
+    MaxCountRule, ExtremeRule, CutoffRule, FullRule,
     build_sample_rule, SampleConfig, execute_sampling,
 )
 
@@ -116,34 +116,34 @@ class TestSampleRules:
         assert len(result) == 5
 
     def test_date_rule_with_range(self, sample_df):
-        """按日期段过滤后再抽样"""
+        """截止测试：日期段过滤后全部返回"""
         df = sample_df.copy()
         df["__dt__"] = pd.to_datetime(df["日期"])
         df["_month_"] = df["__dt__"].dt.to_period("M")
-        rule = DateRule(per_month_count=1, start_date="2024-01-01", end_date="2024-01-31")
+        rule = CutoffRule(start_date="2024-01-01", end_date="2024-01-31")
         result = rule.sample(df, "借方金额")
-        # 只留 1 月的数据（2 行），抽 1 笔
-        assert len(result) == 1
+        # 只留 1 月的数据（2 行），全部返回
+        assert len(result) == 2
 
     def test_date_rule_empty_range(self, sample_df):
-        """日期段无数据时返回空"""
+        """截止测试：日期段无数据时返回空"""
         df = sample_df.copy()
         df["__dt__"] = pd.to_datetime(df["日期"])
         df["_month_"] = df["__dt__"].dt.to_period("M")
-        rule = DateRule(per_month_count=1, start_date="2030-01-01", end_date="2030-01-31")
+        rule = CutoffRule(start_date="2030-01-01", end_date="2030-01-31")
         result = rule.sample(df, "借方金额")
         assert len(result) == 0
 
     def test_date_rule_with_amount(self, sample_df):
-        """日期段 + 金额下限过滤"""
+        """截止测试：日期段 + 金额下限过滤"""
         df = sample_df.copy()
         df["__dt__"] = pd.to_datetime(df["日期"])
         df["_month_"] = df["__dt__"].dt.to_period("M")
         # 借方金额: 10000, 50000, 5000, 200000, 100
-        rule = DateRule(per_month_count=5, start_date="2024-01-01", end_date="2024-02-29",
-                        min_amount=10000)
+        rule = CutoffRule(start_date="2024-01-01", end_date="2024-02-29",
+                          min_amount=10000)
         result = rule.sample(df, "借方金额")
-        # 1-2月且金额>=10000: 10000, 50000, 200000 → 3 行，全抽(每月5笔>组内数)
+        # 1-2月且金额>=10000: 10000, 50000, 200000 → 3 行，全部返回
         assert len(result) == 3
         assert (result["借方金额"].abs() >= 10000).all()
 

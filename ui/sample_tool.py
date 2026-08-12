@@ -241,9 +241,10 @@ class SampleTool(QWidget):
                                   ("date", "按日期"),
                                   ("ratio", "按比例"),
                                   ("extreme", "两端抽样"),
-                                  ("full", "全量")]:
+                                  ("full", "全量"),
+                                  ("cutoff", "截止测试")]:
             rb = QRadioButton(label)
-            self.rule_mode_group.addButton(rb, ["amount", "date", "ratio", "extreme", "full"].index(mode_id))
+            self.rule_mode_group.addButton(rb, ["amount", "date", "ratio", "extreme", "full", "cutoff"].index(mode_id))
             rule_mode_row.addWidget(rb)
         self.rule_mode_group.button(0).setChecked(True)
         rule_mode_row.addStretch()
@@ -261,20 +262,11 @@ class SampleTool(QWidget):
         amount_layout.addRow("小额随机比例 (%):", self.amount_small)
         self.rule_params_stack.addWidget(amount_widget)
 
-        # 按日期 (idx 1)
+        # 按日期 (idx 1) — 凭证检查用，每月均匀抽 N 笔
         date_widget = QWidget()
         date_layout = QFormLayout(date_widget)
         self.date_per_month = QLineEdit("5")
         date_layout.addRow("每月抽样笔数:", self.date_per_month)
-        self.date_start = QLineEdit("")
-        self.date_start.setPlaceholderText("YYYY-MM-DD，如 2025-12-26")
-        self.date_end = QLineEdit("")
-        self.date_end.setPlaceholderText("YYYY-MM-DD，如 2025-12-31")
-        date_layout.addRow("开始日期:", self.date_start)
-        date_layout.addRow("结束日期:", self.date_end)
-        self.date_amount = QLineEdit("")
-        self.date_amount.setPlaceholderText("如 100000，留空表示不限")
-        date_layout.addRow("金额大于:", self.date_amount)
         self.rule_params_stack.addWidget(date_widget)
 
         # 按比例 (idx 2)
@@ -313,6 +305,23 @@ class SampleTool(QWidget):
         # 全量 (idx 4)
         full_widget = QWidget()
         self.rule_params_stack.addWidget(full_widget)
+
+        # 截止测试 (idx 5) — 日期段 + 金额下限
+        cutoff_widget = QWidget()
+        cutoff_layout = QFormLayout(cutoff_widget)
+        self.cutoff_start = QLineEdit("")
+        self.cutoff_start.setPlaceholderText("YYYY-MM-DD，如 2025-12-26")
+        self.cutoff_end = QLineEdit("")
+        self.cutoff_end.setPlaceholderText("YYYY-MM-DD，如 2025-12-31")
+        self.cutoff_amount = QLineEdit("")
+        self.cutoff_amount.setPlaceholderText("如 100000，留空表示不限")
+        cutoff_layout.addRow("开始日期:", self.cutoff_start)
+        cutoff_layout.addRow("结束日期:", self.cutoff_end)
+        cutoff_layout.addRow("金额大于:", self.cutoff_amount)
+        cutoff_hint = QLabel("用于截止测试：筛选日期段内金额较大的交易，全部列出")
+        cutoff_hint.setStyleSheet("color: #888;")
+        cutoff_layout.addRow(cutoff_hint)
+        self.rule_params_stack.addWidget(cutoff_widget)
 
         self.rule_mode_group.idClicked.connect(self.rule_params_stack.setCurrentIndex)
         rule_layout.addWidget(self.rule_params_stack)
@@ -626,7 +635,7 @@ class SampleTool(QWidget):
         # 构建抽样规则
         rule_mode_id = self.rule_mode_group.checkedId()
         rule_mode_map = {0: "amount", 1: "date", 2: "ratio",
-                          3: "extreme", 4: "full"}
+                          3: "extreme", 4: "full", 5: "cutoff"}
         rule_mode = rule_mode_map[rule_mode_id]
 
         try:
@@ -636,11 +645,12 @@ class SampleTool(QWidget):
                     "small_ratio": float(self.amount_small.text() or 0) / 100.0,
                 }
             elif rule_mode == "date":
+                params = {"per_month_count": int(self.date_per_month.text() or 0)}
+            elif rule_mode == "cutoff":
                 params = {
-                    "per_month_count": int(self.date_per_month.text() or 0),
-                    "start_date": self.date_start.text().strip(),
-                    "end_date": self.date_end.text().strip(),
-                    "min_amount": float(self.date_amount.text() or 0),
+                    "start_date": self.cutoff_start.text().strip(),
+                    "end_date": self.cutoff_end.text().strip(),
+                    "min_amount": float(self.cutoff_amount.text() or 0),
                 }
             elif rule_mode == "ratio":
                 params = {
