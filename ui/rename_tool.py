@@ -2,16 +2,29 @@
 from __future__ import annotations
 
 import os
-from PySide6.QtWidgets import (
-    QWidget, QVBoxLayout, QHBoxLayout, QLabel, QLineEdit,
-    QPushButton, QTabWidget, QTableWidget, QTableWidgetItem,
-    QHeaderView, QFileDialog, QCheckBox, QComboBox, QProgressBar,
-    QMessageBox, QGroupBox, QGridLayout,
-)
-from PySide6.QtCore import Signal
-from PySide6.QtGui import QColor
 
 import pandas as pd
+from PySide6.QtCore import Signal
+from PySide6.QtGui import QColor
+from PySide6.QtWidgets import (
+    QCheckBox,
+    QComboBox,
+    QFileDialog,
+    QGridLayout,
+    QGroupBox,
+    QHBoxLayout,
+    QHeaderView,
+    QLabel,
+    QLineEdit,
+    QMessageBox,
+    QProgressBar,
+    QPushButton,
+    QTableWidget,
+    QTableWidgetItem,
+    QTabWidget,
+    QVBoxLayout,
+    QWidget,
+)
 
 from core.rename_engine import RenameEngine, RenamePreviewItem
 from core.sheet_selector import SheetSelector
@@ -429,7 +442,7 @@ class RenameTool(QWidget):
             f"  跳过: {result.skipped}"
         )
         if result.errors:
-            summary += f"\n\n错误详情:\n" + "\n".join(result.errors[:10])
+            summary += "\n\n错误详情:\n" + "\n".join(result.errors[:10])
             if len(result.errors) > 10:
                 summary += f"\n... 共 {len(result.errors)} 条错误"
 

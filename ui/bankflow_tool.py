@@ -5,21 +5,37 @@
 from __future__ import annotations
 
 import os
-from PySide6.QtWidgets import (
-    QWidget, QVBoxLayout, QHBoxLayout, QLabel, QLineEdit, QPushButton,
-    QTableWidget, QTableWidgetItem, QHeaderView, QFileDialog, QMessageBox,
-    QGroupBox, QComboBox, QFormLayout, QSplitter, QTextEdit,
-)
+
+import pandas as pd
 from PySide6.QtCore import Qt, Signal
+from PySide6.QtWidgets import (
+    QComboBox,
+    QFileDialog,
+    QFormLayout,
+    QGroupBox,
+    QHBoxLayout,
+    QHeaderView,
+    QLabel,
+    QLineEdit,
+    QMessageBox,
+    QPushButton,
+    QSplitter,
+    QTableWidget,
+    QTextEdit,
+    QVBoxLayout,
+    QWidget,
+)
 
 from core.bankflow_engine import (
-    GLConfig, BankConfig, GLProcessor, BankProcessor, ReconciliationEngine,
+    BankConfig,
+    BankProcessor,
+    GLConfig,
+    GLProcessor,
+    ReconciliationEngine,
 )
-from core.utils import smart_header_row
-from core.theme import PRIMARY_BUTTON_STYLE, get_warning_bg_color
 from core.sheet_selector import SheetSelector
-from core.utils import smart_header_row, find_best_sheet
-import pandas as pd
+from core.theme import PRIMARY_BUTTON_STYLE
+from core.utils import find_best_sheet, smart_header_row
 
 
 class FieldMapperRow(QWidget):
@@ -287,17 +303,6 @@ class BankflowTool(QWidget):
             self._load_at(path, "bank")
         else:
             self._load_at(path, "gl")
-
-    def _load_at(self, path: str, kind: str) -> None:
-        """从给定路径加载文件（拖放用），先初始化 sheet 选择"""
-        if not path.lower().endswith('.csv'):
-            preferred = find_best_sheet(path)
-        else:
-            preferred = None
-        sheet_widget = self.gl_sheet if kind == "gl" else self.bank_sheet
-        sheet_widget.set_file(path, preferred_sheet=preferred)
-        sheet = sheet_widget.current_sheet() or None
-        self._load_at_sheet(path, kind, sheet)
 
     def _load_at(self, path: str, kind: str) -> None:
         """从给定路径加载文件，复用 _load_file 逻辑但接受显式路径"""

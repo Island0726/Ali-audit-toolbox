@@ -5,9 +5,9 @@ import pandas as pd
 import pytest
 
 from core.journal_engine import (
-    JournalEngine,
     ColumnMapping,
     HierarchyRule,
+    JournalEngine,
 )
 
 
@@ -385,6 +385,148 @@ class TestJournalProcessing:
         assert result["对方科目"].iloc[2] == "应收账款-天猫"
         # 第 4 行（贷 应收账款-天猫，摘要天猫）：对方 = 银行存款
         assert result["对方科目"].iloc[3] == "银行存款"
+
+    def test_counterpart_rule1_group_by_voucher_and_abstract(self, engine):
+        """规则1：凭证编号+摘要 相同的行为一组，对方科目 = 组内其他行次科目（排除本行科目）"""
+        df = pd.DataFrame({
+            "日期": ["2024-01-15"] * 4,
+            "凭证类型": ["记"] * 4,
+            "凭证编号": [1] * 4,
+            "借方金额": [113, 226, 0, 0],
+            "贷方金额": [0, 0, 300, 39],
+            "科目代码": ["1122", "1122", "6001", "2221"],
+            "科目名称": ["应收账款", "应收账款", "营业收入", "应交税费"],
+            "摘要": ["销售商品"] * 4,
+        })
+        mapping = ColumnMapping(date="日期", voucher_type="凭证类型",
+                                 voucher_no="凭证编号", debit="借方金额",
+                                 credit="贷方金额", account_code="科目代码",
+                                 account_name="科目名称", abstract="摘要")
+        result = engine.process(df, mapping, HierarchyRule())
+        cp = list(result["对方科目"])
+        # 两个应收账款行：对方 = 营业收入、应交税费（排除本行科目，不包含另一行应收账款）
+        # 引擎按 Unicode 排序：应交税费 < 营业收入
+        assert cp[0] == "应交税费 / 营业收入"
+        assert cp[1] == "应交税费 / 营业收入"
+        # 营业收入行：对方 = 应收账款、应交税费（含其他行次的所有科目）
+        assert cp[2] == "应交税费 / 应收账款"
+        # 应交税费行：对方 = 应收账款、营业收入
+        assert cp[3] == "应收账款 / 营业收入"
+
+    def test_counterpart_rule2_group_by_voucher(self, engine):
+        """规则2：无摘要时按凭证编号整张凭证为一组，对方科目 = 其他行次科目（排除本行科目）"""
+        df = pd.DataFrame({
+            "日期": ["2024-01-15", "2024-01-15"],
+            "凭证类型": ["记", "记"],
+            "凭证编号": [1, 1],
+            "借方金额": [1000, 0],
+            "贷方金额": [0, 1000],
+            "科目代码": ["1122", "6001"],
+            "科目名称": ["应收账款", "营业收入"],
+        })
+        mapping = ColumnMapping(date="日期", voucher_type="凭证类型",
+                                 voucher_no="凭证编号", debit="借方金额",
+                                 credit="贷方金额", account_code="科目代码",
+                                 account_name="科目名称")
+        result = engine.process(df, mapping, HierarchyRule())
+        assert result["对方科目"].iloc[0] == "营业收入"
+        assert result["对方科目"].iloc[1] == "应收账款"
+
+    def test_counterpart_rule3_same_account_both_sides(self, engine):
+        """规则3：借贷方科目相同，对方科目 = 其他行次科目（包含同科目行）"""
+        df = pd.DataFrame({
+            "日期": ["2024-01-15", "2024-01-15"],
+            "凭证类型": ["记", "记"],
+            "凭证编号": [1, 1],
+            "借方金额": [113, 0],
+            "贷方金额": [0, 113],
+            "科目代码": ["1122", "1122"],
+            "科目名称": ["应收账款", "应收账款"],
+        })
+        mapping = ColumnMapping(date="日期", voucher_type="凭证类型",
+                                 voucher_no="凭证编号", debit="借方金额",
+                                 credit="贷方金额", account_code="科目代码",
+                                 account_name="科目名称")
+        result = engine.process(df, mapping, HierarchyRule())
+        assert result["对方科目"].iloc[0] == "应收账款"
+        assert result["对方科目"].iloc[1] == "应收账款"
+
+    def test_counterpart_rule4_single_sided_same_account(self, engine):
+        """规则4：单边凭证（只有借方或只有贷方发生额），对方科目 = 其他行次科目（包含同科目行）"""
+        df = pd.DataFrame({
+            "日期": ["2024-01-15"] * 4,
+            "凭证类型": ["记"] * 4,
+            "凭证编号": [1, 1, 2, 2],
+            "借方金额": [113, -113, 0, 0],
+            "贷方金额": [0, 0, 113, -113],
+            "科目代码": ["1122", "1122", "2202", "2202"],
+            "科目名称": ["应收账款", "应收账款", "应付账款", "应付账款"],
+        })
+        mapping = ColumnMapping(date="日期", voucher_type="凭证类型",
+                                 voucher_no="凭证编号", debit="借方金额",
+                                 credit="贷方金额", account_code="科目代码",
+                                 account_name="科目名称")
+        result = engine.process(df, mapping, HierarchyRule())
+        cp = list(result["对方科目"])
+        # 凭证 1：只借方 → 两行互为对方
+        assert cp[0] == "应收账款"
+        assert cp[1] == "应收账款"
+        # 凭证 2：只贷方 → 两行互为对方
+        assert cp[2] == "应付账款"
+        assert cp[3] == "应付账款"
+
+    def test_counterpart_group_alignment_many_vouchers(self, engine):
+        """分组对齐回归：大量凭证时 gid 必须与组映射一致，不得串组。
+
+        曾出现 GroupBy.ngroup() 编号顺序与 g.groups 首次出现顺序不一致，
+        导致对方科目取自其他凭证的科目。
+        """
+        n_v = 5000
+        rows = []
+        for v in range(n_v):
+            rows.append(["2024-01-15", v, 100 + v, 0, f"借科目{v}", f"摘要{v}"])
+            rows.append(["2024-01-15", v, 0, 100 + v, f"贷科目{v}", f"摘要{v}"])
+        df = pd.DataFrame(rows, columns=["日期", "凭证编号", "借方金额", "贷方金额", "科目名称", "摘要"])
+        mapping = ColumnMapping(date="日期", voucher_no="凭证编号",
+                                 debit="借方金额", credit="贷方金额",
+                                 account_code="科目名称", account_name="科目名称",
+                                 abstract="摘要")
+        cp, _ = engine._compute_counterparts(df, mapping)
+        for v in range(n_v):
+            i = v * 2
+            assert cp.iloc[i] == f"贷科目{v}", f"凭证{v} 借方行对方科目串组: {cp.iloc[i]!r}"
+            assert cp.iloc[i + 1] == f"借科目{v}", f"凭证{v} 贷方行对方科目串组: {cp.iloc[i+1]!r}"
+
+    def test_counterpart_large_group_performance(self, engine):
+        """性能回归：巨型组（数千行同一凭证+摘要）应线性计算。
+
+        旧实现按行遍历整组找对方科目（O(G²)），几千行的一组即可卡死数小时。
+        新实现按组预计算科目集合，超大凭证也应在秒级完成。
+        """
+        import time
+        n = 20000
+        df = pd.DataFrame({
+            "日期": ["2024-01-15"] * n,
+            "凭证类型": ["记"] * n,
+            "凭证编号": [1] * n,
+            "借方金额": [1 if i % 3 == 0 else 0 for i in range(n)],
+            "贷方金额": [0 if i % 3 == 0 else 1 for i in range(n)],
+            "科目代码": ["1122" if i % 3 == 0 else ("6001" if i % 3 == 1 else "2221") for i in range(n)],
+            "科目名称": ["应收账款" if i % 3 == 0 else ("营业收入" if i % 3 == 1 else "应交税费") for i in range(n)],
+            "摘要": ["销售"] * n,
+        })
+        mapping = ColumnMapping(date="日期", voucher_type="凭证类型",
+                                 voucher_no="凭证编号", debit="借方金额",
+                                 credit="贷方金额", account_code="科目代码",
+                                 account_name="科目名称", abstract="摘要")
+        t0 = time.monotonic()
+        result = engine.process(df, mapping, HierarchyRule())
+        elapsed = time.monotonic() - t0
+        assert elapsed < 10, f"巨型组计算过慢: {elapsed:.1f}s"
+        # 借应收账款行 → 对方 = 应交税费、营业收入（排除本行科目）
+        assert result["对方科目"].iloc[0] == "应交税费 / 营业收入"
+        # 贷营业收入行 → 对方 = 应交税费、应收账款
+        assert result["对方科目"].iloc[1] == "应交税费 / 应收账款"
 
 
 class TestHeaderDetection:

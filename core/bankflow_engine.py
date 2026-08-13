@@ -5,23 +5,23 @@
 """
 from __future__ import annotations
 
+import itertools
 import os
 import re
-import itertools
+import warnings
 from dataclasses import dataclass, field
 from datetime import datetime
+from importlib.util import find_spec
 
-import pandas as pd
 import numpy as np
-import warnings
+import pandas as pd
 
 warnings.filterwarnings('ignore')
 
-try:
+HAS_RAPIDFUZZ = find_spec("rapidfuzz") is not None
+if HAS_RAPIDFUZZ:
     from rapidfuzz import fuzz
-    HAS_RAPIDFUZZ = True
-except ImportError:
-    HAS_RAPIDFUZZ = False
+else:
     import difflib
 
 
@@ -217,13 +217,13 @@ class GLProcessor:
             rec['__summary__'] = str(r.get(self.cfg.summary_col, '')) if pd.notna(r.get(self.cfg.summary_col)) else ''
 
             # 交易对手
-            partner = None
+            partner: str | None = None
             if self.cfg.counterparty_col and self.cfg.counterparty_col in df.columns:
                 v = r.get(self.cfg.counterparty_col)
                 if pd.notna(v) and str(v).strip():
                     partner = str(v).strip()
             rec['__partner_raw__'] = partner
-            rec['__partner__'] = self.cleaner.clean_name(partner)
+            rec['__partner__'] = self.cleaner.clean_name(partner) if partner is not None else ""
             records.append(rec)
 
         return pd.DataFrame(records)
@@ -262,7 +262,7 @@ class BankProcessor:
             rec['__bank_summary__'] = str(row.get(self.cfg.summary_col, '')) if pd.notna(row.get(self.cfg.summary_col)) else ''
 
             p = row.get(self.cfg.counterparty_col) if self.cfg.counterparty_col else None
-            rec['__bank_partner__'] = self.cleaner.clean_name(p)
+            rec['__bank_partner__'] = self.cleaner.clean_name(p) if p is not None else ""
 
             records.append(rec)
 
@@ -281,7 +281,7 @@ class ReconciliationEngine:
         self.full_gl = df_gl.copy()
         self.sim = SimilarityEngine()
         self.match_counter = 0
-        self.l_stats = {}
+        self.l_stats: dict[str, int] = {}
         self.full_bank['matched_id'] = None
         self.full_bank['match_desc'] = None
         self.full_gl['matched_id'] = None
@@ -432,7 +432,8 @@ class ReconciliationEngine:
                        & (g_avail['__partner__'] != '')]
 
         cnt = 0
-        used_b, used_g = set(), set()
+        used_b: set[tuple] = set()
+        used_g: set[tuple] = set()
         for (partner, mon), b_grp in b_avail.groupby(['__bank_partner__', '__month__']):
             if len(b_grp) < 2:
                 continue

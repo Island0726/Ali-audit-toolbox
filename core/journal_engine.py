@@ -5,16 +5,17 @@
 2. 从科目余额表推断科目层级规律
 3. 生成唯一凭证号（YYYY-MM-凭证类型-编号）
 4. 按推断规律拆分科目代码为 4 级
-5. 计算对方科目（同凭证所有反向行科目汇总）
+5. 计算对方科目（同组其他行次科目汇总，按凭证编号+摘要分组）
 """
 from __future__ import annotations
 
 import os
 import re
+from collections import Counter
 from dataclasses import dataclass, field
 
+import numpy as np
 import pandas as pd
-
 
 # 列识别关键词
 COLUMN_KEYWORDS: dict[str, list[str]] = {
@@ -150,10 +151,9 @@ class JournalEngine:
         Returns:
             TableInfo 或 None（读取失败）
         """
-        from core.utils import smart_header_row, find_best_sheet
+        from core.utils import find_best_sheet
         if sheet_name is None and not file_path.lower().endswith('.csv'):
             sheet_name = find_best_sheet(file_path)
-        header_row = smart_header_row(file_path, max_inspect_rows, sheet_name=sheet_name)
         ext = os.path.splitext(file_path)[1].lower()
         if ext == ".csv":
             raw = self._read_csv_raw(file_path)
@@ -213,7 +213,6 @@ class JournalEngine:
                 skip_rows.append(i)
 
         # 4. 用检测到的行作为表头重新读
-        all_skip = set([best_row] + skip_rows)  # best_row 是表头本身
         new_indices = [i for i in range(best_row + 1, len(raw)) if i not in set(skip_rows)]
         if new_indices:
             df = raw.iloc[new_indices].copy()
@@ -223,7 +222,7 @@ class JournalEngine:
                        for i, c in enumerate(raw.iloc[best_row])]
 
         # 处理重复列名
-        seen = {}
+        seen: dict[str, int] = {}
         new_cols = []
         for c in df.columns:
             if c in seen:
@@ -491,12 +490,20 @@ class JournalEngine:
     def _compute_counterparts(
         self, df: pd.DataFrame, mapping: ColumnMapping
     ) -> tuple[pd.Series, dict]:
-        """计算对方科目：同凭证反向行科目用 / 拼接
+        """计算对方科目：同组其他行次科目用 / 拼接
 
-        处理 3 种场景：
-        1. 普通分录：借方行的对方=所有贷方科目，贷方行反之
-        2. 红字冲销（借贷两列同号同值）：同行即视为对方
-        3. 单边凭证：对方为空，记录在 debug 中
+        规则：
+        1. 凭证编号 + 摘要 相同的行构成一组（一个业务），对方科目 = 组内
+           其他行次的科目（排除本行科目）；
+        2. 不满足规则 1（无摘要 / 摘要为空 / 组内取不到对方）时，按凭证编号
+           整张凭证为一组，对方科目 = 组内其他行次的科目（排除本行科目）；
+        3. 组内借贷存在同科目时，对方科目 = 组内其他行次科目（仅排除本行）；
+        4. 单边凭证（只有借方或只有贷方发生额）时，对方科目 = 组内其他
+           行次科目（仅排除本行）。
+
+        实现：组级统计用全局 groupby 一次算完，行循环只做集合运算，
+        整体 O(n)。避免按凭证逐次 pandas 运算导致超大凭证（数万行同单据
+        编号）卡死数小时。
 
         返回 (counterparts_series, debug_info)
         """
@@ -511,149 +518,167 @@ class JournalEngine:
         if mapping.voucher_type:
             key_cols.insert(0, mapping.voucher_type)
 
-        df_temp = df.copy()
-        keys = df_temp[key_cols].fillna("").astype(str).agg("|".join, axis=1)
-        # 防御：部分 pandas 版本 agg 可能返回 DataFrame
-        if isinstance(keys, pd.DataFrame):
-            keys = keys.iloc[:, 0]
-            keys = pd.Series(keys.values.flatten(), index=df_temp.index)
-        df_temp["__key__"] = keys
+        # ── 列提取（向量化）──
         if mapping.debit:
-            df_temp["__debit__"] = (
-                pd.to_numeric(df_temp[mapping.debit], errors="coerce").fillna(0)
-            )
+            debit = pd.to_numeric(df[mapping.debit], errors="coerce").fillna(0)
         else:
-            df_temp["__debit__"] = 0
+            debit = pd.Series(0.0, index=df.index)
         if mapping.credit:
-            df_temp["__credit__"] = (
-                pd.to_numeric(df_temp[mapping.credit], errors="coerce").fillna(0)
-            )
+            credit = pd.to_numeric(df[mapping.credit], errors="coerce").fillna(0)
         else:
-            df_temp["__credit__"] = 0
-        df_temp["__acct__"] = (
-            df_temp[mapping.account_name].fillna("").astype(str).str.strip()
-        )
+            credit = pd.Series(0.0, index=df.index)
+        acct = df[mapping.account_name].fillna("").astype(str).str.strip()
+        has_abstract = bool(mapping.abstract and mapping.abstract in df.columns)
+        if has_abstract:
+            abstract = df[mapping.abstract].fillna("").astype(str).str.strip()
+        else:
+            abstract = None
 
-        results = [""] * len(df_temp)
+        # 凭证 key（向量化拼接）
+        key = df[key_cols[0]].fillna("").astype(str)
+        for col in key_cols[1:]:
+            key = key.str.cat(df[col].fillna("").astype(str), sep="|")
 
-        for key, group in df_temp.groupby("__key__"):
-            debug["voucher_count"] += 1
+        work = pd.DataFrame({
+            "key": key.to_numpy(),
+            "dnz": debit.ne(0).to_numpy(),
+            "cnz": credit.ne(0).to_numpy(),
+            "nz": (debit.ne(0) | credit.ne(0)).to_numpy(),
+            "acct": acct.to_numpy(),
+        })
+        if has_abstract:
+            work["abstract"] = abstract.to_numpy()
+        n = len(work)
 
-            # 按摘要划分子组（一个摘要 = 一个业务表达）
-            if mapping.abstract and mapping.abstract in df_temp.columns:
-                df_temp["__abstract__"] = (
-                    df_temp[mapping.abstract].fillna("").astype(str).str.strip()
-                )
-                groups = list(df_temp[df_temp["__key__"] == key].groupby("__abstract__", dropna=False))
-            else:
-                groups = [("", group)]
+        # 凭证级统计（规则 2 的组 = key）
+        gid_arr, mode_map, aset_map, count_map = self._group_meta(work, ["key"])
 
-            for abs_key, sub_group in groups:
-                # 1) 在子组内找对方
-                # 2) 子组无对方时，回退到整个凭证的其他子组
+        # 摘要子组统计（规则 1 的组 = key + abstract，仅摘要非空的行参与）
+        gid1 = np.full(n, -1, dtype=np.int64)
+        if has_abstract:
+            r1_mask = work["abstract"].ne("").to_numpy()
+            r1_work = work.iloc[r1_mask.nonzero()[0]]
+            gid1_arr, mode1_map, aset1_map, count1_map = self._group_meta(
+                r1_work, ["key", "abstract"],
+            )
+            gid1[r1_mask] = gid1_arr
+        else:
+            mode1_map = aset1_map = count1_map = {}
+            r1_mask = np.zeros(n, dtype=bool)
 
-                # 预收集整个凭证下的所有行（用于回退）
-                all_rows_in_voucher = []
-                for _, vr in groups:
-                    all_rows_in_voucher.extend(vr.to_dict("records"))
+        # ── 行循环：只做集合运算 ──
+        dnz_arr = work["dnz"].to_numpy()
+        cnz_arr = work["cnz"].to_numpy()
+        acct_arr = work["acct"].to_numpy()
 
-                for idx, row in sub_group.iterrows():
-                    own_debit = row["__debit__"] != 0
-                    own_credit = row["__credit__"] != 0
-                    own_ambiguous = own_debit and own_credit
+        results = [""] * n
+        empty_total = 0
+        empty_reasons: Counter = Counter()
+        red_letter = 0
 
-                    # 第一优先：子组内的对方
-                    sub_counterparts = self._collect_counterparts(
-                        row, sub_group, exclude_self=True
-                    )
+        for i in range(n):
+            d = dnz_arr[i]
+            c = cnz_arr[i]
+            if not d and not c:
+                results[i] = ""
+                empty_total += 1
+                empty_reasons["借贷均为0"] += 1
+                continue
+            if d and c:
+                red_letter += 1
 
-                    if sub_counterparts:
-                        counterpart_accts = sub_counterparts
-                    else:
-                        # 子组内无对方，回退到整个凭证
-                        voucher_df = pd.DataFrame(all_rows_in_voucher)
-                        counterpart_accts = self._collect_counterparts(
-                            row, voucher_df, exclude_self=True,
-                            exclude_keys={row["__key__"] + "||" + abs_key} if abs_key else set(),
-                        )
+            own = acct_arr[i]
+            g = gid_arr[i]
+            out: list[str] = []
 
-                    all_accts = sorted(set(counterpart_accts))
-                    results[idx] = " / ".join(all_accts)
+            # 规则 1：优先在 (凭证编号+摘要) 子组内取
+            if r1_mask[i]:
+                g1 = int(gid1[i])
+                out = self._accounts_for(own, g1, aset1_map, count1_map, mode1_map[g1])
 
-                    if own_ambiguous:
-                        debug["red_letter_count"] += 1
+            # 规则 2：子组取不到 → 回退整张凭证
+            if not out:
+                out = self._accounts_for(own, g, aset_map, count_map, mode_map[g])
 
-                    if not results[idx]:
-                        debug["empty_total"] += 1
-                        if not own_debit and not own_credit:
-                            reason = "借贷均为0"
-                        else:
-                            reason = "同凭证无对方行"
-                        debug["empty_reasons"][reason] = debug["empty_reasons"].get(reason, 0) + 1
+            results[i] = " / ".join(out)
 
-        return pd.Series(results), debug
+            if not results[i]:
+                empty_total += 1
+                empty_reasons["同凭证无对方行"] += 1
 
-    def _collect_counterparts(
-        self,
-        row: pd.Series,
-        group: pd.DataFrame,
-        exclude_self: bool = True,
-        exclude_keys: set[str] | None = None,
-    ) -> list[str]:
-        """在指定行集合内，根据本行方向找对方科目列表
+        debug["voucher_count"] = len(mode_map)
+        debug["red_letter_count"] = red_letter
+        debug["empty_total"] = empty_total
+        debug["empty_reasons"] = dict(empty_reasons)
+        return pd.Series(results, index=df.index), debug
 
-        优先级：
-        1. 反向方向行（借方行找贷方）
-        2. 红字冲销行（借贷双向行）
-        3. 同向方向行（单边凭证，兜底）
+    @staticmethod
+    def _group_meta(
+        work: pd.DataFrame, group_cols: list[str],
+    ) -> tuple[np.ndarray, dict, dict, dict]:
+        """全局分组统计（一次 groupby 完成，避免按组逐次 pandas 运算）
+
+        返回 (gid_arr, mode_map, aset_map, count_map)
+        - gid_arr: 每行所属组 id（int，按组首次出现顺序）
+        - mode_map: {gid: "default" | "all_others"}
+        - aset_map: {gid: set[科目]}（仅借贷非 0 的行）
+        - count_map: {(gid, 科目): 行数}（仅借贷非 0 的行）
         """
-        own_debit = row["__debit__"] != 0
-        own_credit = row["__credit__"] != 0
-        own_ambiguous = own_debit and own_credit
-        own_acct = str(row["__acct__"]).strip() if row["__acct__"] else ""
+        g = work.groupby(group_cols, sort=False)
+        keys_list = list(g.groups.keys())
+        gid_of = {k: i for i, k in enumerate(keys_list)}
 
-        if own_ambiguous:
-            raw = [r["__acct__"] for _, r in self._iter_rows(row, group, exclude_self, exclude_keys)]
-            return [a for a in raw if a and a != own_acct]
+        # 显式按组 key 分配 gid：GroupBy.ngroup() 的编号顺序在大组数时与
+        # g.groups 首次出现顺序不一致，直接用它会导致 gid 与组映射错位
+        # 注意 g.groups[k] 返回的是行标签，需经 index 映射为行位置
+        gid_arr = np.empty(len(work), dtype=np.int64)
+        for gid, k in enumerate(keys_list):
+            positions = work.index.get_indexer(g.groups[k])
+            gid_arr[np.asarray(positions, dtype=np.int64)] = gid
 
-        # 第一轮：反向行 + 红字冲销行
-        opposite_accts: list[str] = []
-        for _, other_row in self._iter_rows(row, group, exclude_self, exclude_keys):
-            other_debit = other_row["__debit__"] != 0
-            other_credit = other_row["__credit__"] != 0
-            other_ambiguous = other_debit and other_credit
-            if other_ambiguous:
-                opposite_accts.append(other_row["__acct__"])
-            elif own_debit and not own_credit and other_credit and not other_debit:
-                opposite_accts.append(other_row["__acct__"])
-            elif own_credit and not own_debit and other_debit and not other_credit:
-                opposite_accts.append(other_row["__acct__"])
+        has_d = g["dnz"].any()
+        has_c = g["cnz"].any()
 
-        if opposite_accts:
-            return [a for a in opposite_accts if a and a != own_acct]
+        nz = work[work["nz"]]
+        uniq = nz.groupby(group_cols, sort=False)["acct"].unique()
+        dset = nz[nz["dnz"]].groupby(group_cols, sort=False)["acct"].unique()
+        cset = nz[nz["cnz"]].groupby(group_cols, sort=False)["acct"].unique()
+        counts = nz.groupby([*group_cols, "acct"], sort=False).size()
 
-        # 第二轮（兜底）：同向方向行（单边凭证）
-        same_accts: list[str] = []
-        for _, other_row in self._iter_rows(row, group, exclude_self, exclude_keys):
-            other_debit = other_row["__debit__"] != 0
-            other_credit = other_row["__credit__"] != 0
-            if own_debit and not own_credit and other_debit and not other_credit:
-                same_accts.append(other_row["__acct__"])
-            elif own_credit and not own_debit and other_credit and not other_debit:
-                same_accts.append(other_row["__acct__"])
+        mode_map: dict[int, str] = {}
+        aset_map: dict[int, set[str]] = {}
+        for k in keys_list:
+            gid = gid_of[k]
+            single_sided = not (bool(has_d[k]) and bool(has_c[k]))
+            cross = bool(set(dset.get(k, ())) & set(cset.get(k, ())))
+            mode_map[gid] = "all_others" if (single_sided or cross) else "default"
+            aset_map[gid] = set(uniq.get(k, ()))
 
-        return [a for a in same_accts if a and a != own_acct]
+        count_map: dict[tuple[int, str], int] = {}
+        for labels, cnt in zip(counts.index, counts.values):
+            gkey = labels[0] if len(group_cols) == 1 else tuple(labels[:len(group_cols)])
+            count_map[(gid_of[gkey], labels[len(group_cols)])] = int(cnt)
 
-    def _iter_rows(self, row: pd.Series, group: pd.DataFrame, exclude_self: bool, exclude_keys: set[str] | None):
-        """生成满足条件的行迭代器"""
-        for _, other_row in group.iterrows():
-            if exclude_self and other_row.name == row.name:
-                continue
-            if exclude_keys and other_row.get("__full_key__") in exclude_keys:
-                continue
-            if not other_row["__acct__"]:
-                continue
-            yield _, other_row
+        return gid_arr, mode_map, aset_map, count_map
+
+    @staticmethod
+    def _accounts_for(
+        own_acct: str, gid: int, aset_map: dict, count_map: dict, mode: str,
+    ) -> list[str]:
+        """按模式从组内科目统计取本行对方科目（已排序去重）
+
+        - mode="default": 排除本行科目（规则 1/2）
+        - mode="all_others": 仅排除本行（规则 3/4）——若本行是组内唯一持有该
+          科目的行，则该科目被排除；否则（其他行也持有）保留
+        """
+        own = str(own_acct).strip()
+        aset = aset_map[gid]
+        if mode == "default":
+            return sorted(aset - {own})
+        result = set(aset)
+        if count_map.get((gid, own), 0) == 1:
+            result.discard(own)   # 本行是唯一持有该科目的行 → 视为无其他行持有
+        return sorted(result)
 
     def _insert_columns(
         self,

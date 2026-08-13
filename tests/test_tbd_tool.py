@@ -20,7 +20,7 @@ class TestTBDModules:
         assert callable(split_by_company)
 
     def test_config_import(self):
-        from core.tbd_config import remember_table, get_remembered
+        from core.tbd_config import get_remembered, remember_table
         assert callable(remember_table)
         assert callable(get_remembered)
 

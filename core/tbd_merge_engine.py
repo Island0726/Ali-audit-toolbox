@@ -16,7 +16,6 @@ from pathlib import Path
 
 import pandas as pd
 
-
 # 单据编号候选列（按优先级）
 DOC_NO_CANDIDATES = ["单据编号", "凭证编号", "单据号", "凭证号", "日记帐行号"]
 
@@ -144,12 +143,12 @@ class TBDMergeEngine:
         """
         if result.merged_df is None:
             raise ValueError("无合并数据")
-        output_path = Path(output_path)
-        output_path.parent.mkdir(parents=True, exist_ok=True)
-        ext = output_path.suffix.lower()
+        out: Path = Path(output_path)
+        out.parent.mkdir(parents=True, exist_ok=True)
+        ext = out.suffix.lower()
 
         if ext == ".csv":
-            result.merged_df.to_csv(output_path, index=False, encoding="utf-8-sig")
+            result.merged_df.to_csv(out, index=False, encoding="utf-8-sig")
         else:
-            result.merged_df.to_excel(output_path, index=False)
-        return output_path
+            result.merged_df.to_excel(out, index=False)
+        return out

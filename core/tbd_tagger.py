@@ -63,7 +63,7 @@ def tag_tbd(data_files, acct_table_path, sector_name, project_period,
             raise ValueError("sheet《税审披露表》中'会计科目代码'存在重复值，请先去重")
 
     except Exception as e:
-        raise TaggerError(f"读取科目代码表失败：{e}")
+        raise TaggerError(f"读取科目代码表失败：{e}") from e
 
     progress(10, "正在读取原始 TBD 文件...")
 
@@ -355,7 +355,7 @@ def tag_tbd(data_files, acct_table_path, sector_name, project_period,
         log(f"[完成] 分月分项损益表：{output_损益分月分项表}")
         log(f"[完成] 税务四费表（含公式）：{output_税务四费表}")
     except Exception as e:
-        raise TaggerError(f"保存文件失败：{e}，请检查文件是否被占用或路径是否存在")
+        raise TaggerError(f"保存文件失败：{e}，请检查文件是否被占用或路径是否存在") from e
 
     progress(100, "打标处理完成！")
     return {

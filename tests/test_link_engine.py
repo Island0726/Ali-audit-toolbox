@@ -3,8 +3,10 @@ from __future__ import annotations
 
 import os
 import tempfile
-import pytest
+
 import openpyxl
+import pytest
+
 from core.link_engine import LinkEngine
 
 
@@ -163,7 +165,6 @@ class TestLinkEngine:
     def test_replace_external_link_rels(self, engine, temp_dir):
         """替换 externalLink*.xml.rels 中的 Target 路径"""
         from zipfile import ZipFile
-        import shutil
 
         # 准备外部文件
         ext_path = os.path.join(temp_dir, "外部数据.xlsm")

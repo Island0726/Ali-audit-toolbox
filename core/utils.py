@@ -2,8 +2,8 @@
 from __future__ import annotations
 
 import os
-import pandas as pd
 
+import pandas as pd
 
 HEADER_KEYWORDS = [
     "日期", "凭证", "借", "贷", "科目", "摘要", "金额",

@@ -14,24 +14,36 @@ TBD 四费表打标工具 - 桌面应用（v0.0.2, PySide6）
 from __future__ import annotations
 
 import sys
-import traceback
 import threading
+import traceback
 from pathlib import Path
+
+from PySide6.QtCore import QObject, Signal
+from PySide6.QtGui import QFont
 
 # ---- Qt（PySide6）----
 from PySide6.QtWidgets import (
-    QWidget, QVBoxLayout, QHBoxLayout,
-    QLabel, QPushButton, QListWidget, QCheckBox, QLineEdit,
-    QProgressBar, QTextEdit, QFileDialog, QMessageBox, QGroupBox,
     QAbstractItemView,
+    QCheckBox,
+    QFileDialog,
+    QGroupBox,
+    QHBoxLayout,
+    QLabel,
+    QLineEdit,
+    QListWidget,
+    QMessageBox,
+    QProgressBar,
+    QPushButton,
+    QTextEdit,
+    QVBoxLayout,
+    QWidget,
 )
-from PySide6.QtCore import Signal, QObject
-from PySide6.QtGui import QFont
+
+from core.tbd_config import get_remembered, remember_table
+from core.tbd_splitter import split_by_company
 
 # ---- 核心模块 ----
-from core.tbd_tagger import tag_tbd, TaggerError
-from core.tbd_splitter import split_by_company
-from core.tbd_config import remember_table, get_remembered
+from core.tbd_tagger import TaggerError, tag_tbd
 
 try:
     APP_VERSION = Path(__file__).with_name("VERSION").read_text(encoding="utf-8").strip()
@@ -72,8 +84,8 @@ class TBDMainWidget(QWidget):
         self.project_period = QLineEdit()
         self.split_check = QCheckBox("按法人公司拆分文件（勾选后需提供法人公司名称索引表）")
         self.use_last = {"acct": QCheckBox("沿用上次"), "index": QCheckBox("沿用上次")}
-        self.uploaded_path = {"acct": None, "index": None}
-        self.remembered_path = {"acct": None, "index": None}
+        self.uploaded_path: dict[str, str | None] = {"acct": None, "index": None}
+        self.remembered_path: dict[str, str | None] = {"acct": None, "index": None}
         self.stop_event = threading.Event()
         self.is_running = False
 
@@ -145,9 +157,9 @@ class TBDMainWidget(QWidget):
             edit.setReadOnly(True)
             edit.setPlaceholderText(f"选择或拖拽 {KIND_LABELS[kind]} 文件到此")
             edit.setAcceptDrops(True)
-            # 拖拽处理
-            edit.dragEnterEvent = lambda e, k=kind: self._on_upload_drag_enter(e, k)
-            edit.dropEvent = lambda e, k=kind: self._on_upload_drop(e, k)
+            # 拖拽处理（Qt 实例级事件钩子覆写，类型检查器无法识别）
+            edit.dragEnterEvent = lambda e, k=kind: self._on_upload_drag_enter(e, k)  # type: ignore[method-assign,misc]
+            edit.dropEvent = lambda e, k=kind: self._on_upload_drop(e, k)  # type: ignore[method-assign,misc]
             btn = QPushButton("选择")
             btn.clicked.connect(lambda checked, k=kind: self._browse_ratio(k))
             label = QLabel("")
@@ -269,7 +281,8 @@ class TBDMainWidget(QWidget):
             rec = get_remembered(kind)
             if rec:
                 return Path(rec["saved_path"])
-        return Path(self.uploaded_path[kind]) if self.uploaded_path[kind] else None
+        saved = self.uploaded_path[kind]
+        return Path(saved) if saved else None
 
     # ------------------------------------------------------------------
     # 数据文件选择

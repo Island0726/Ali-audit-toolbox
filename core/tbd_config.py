@@ -2,9 +2,9 @@
 """配比表记忆管理：把用户上传的配比表复制存档，启动时供"沿用上次"使用。"""
 from __future__ import annotations
 
+import datetime
 import json
 import shutil
-import datetime
 from pathlib import Path
 
 _MEMORY_ROOT = Path.home() / ".tbd_tagger"

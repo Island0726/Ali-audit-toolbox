@@ -7,13 +7,12 @@ from __future__ import annotations
 
 import os
 import re
-from dataclasses import dataclass, field
-from zipfile import ZipFile
 import xml.etree.ElementTree as ET
+from dataclasses import dataclass, field
 from html import unescape
+from zipfile import ZipFile
 
 import openpyxl
-
 
 _EXTERNAL_REF_RE = re.compile(
     r"""'([^']+)'!
@@ -254,10 +253,6 @@ class LinkEngine:
         """用正则提取所有 (cell_ref, formula_text)"""
         # 匹配 <c r="A1" ...><f...>formula</f>...</c>
         # 也兼容自闭合 <f.../>（空公式）和 <f t="shared" si="N">
-        cell_re = re.compile(
-            r'<c\s+[^>]*r="([^"]+)"[^>]*>'
-            r'(?:[^<]|<f[^>]*>[^<]*</f>|<f[^>]*/>|<f[^>]*si="(\d+)"[^>]*/>)*'
-        )
         f_re = re.compile(r'<f(?:\s+[^>]*)?>([^<]*)</f>')
 
         # 简单做法：按 <c ...>...</c> 块提取
@@ -272,7 +267,7 @@ class LinkEngine:
     @staticmethod
     def _iter_hyperlinks(raw_xml: str):
         """提取超链接 (cell_ref, r:id)。超链接在 <hyperlinks> 块中。"""
-        # 匹配 <hyperlink ref="B1" r:id="rId1"/> 
+        # 匹配 <hyperlink ref="B1" r:id="rId1"/>
         hl_re = re.compile(
             r'<hyperlink[^>]*ref="([^"]+)"[^>]*r:id="([^"]+)"',
         )
@@ -419,7 +414,8 @@ class LinkEngine:
         tmp_path = fp + ".tmp"
         try:
             with ZipFile(fp, 'r') as zin:
-                with ZipFile(tmp_path, 'w', zin.filelist[0].compress_type if zin.filelist else None) as zout:
+                compress_type = zin.filelist[0].compress_type if zin.filelist else 0
+                with ZipFile(tmp_path, 'w', compress_type) as zout:
                     for item in zin.infolist():
                         data = zin.read(item.filename)
                         # 检查是否是 externalLink*.xml.rels
@@ -468,8 +464,8 @@ class LinkEngine:
                     for cell in row:
                         changed = False
                         if isinstance(cell.value, str) and cell.value.startswith("="):
-                            for old, new in replacements.items():
-                                if old in cell.value:
+                            for _old, _new in replacements.items():
+                                if _old in cell.value:
                                     r_count += 1
                                     changed = True
                             for bl in breaks:

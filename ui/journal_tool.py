@@ -2,20 +2,30 @@
 from __future__ import annotations
 
 import os
+
 import pandas as pd
-from PySide6.QtWidgets import (
-    QWidget, QVBoxLayout, QHBoxLayout, QLabel, QLineEdit,
-    QPushButton, QTableWidget, QTableWidgetItem, QHeaderView,
-    QFileDialog, QMessageBox, QGroupBox, QComboBox, QFormLayout,
-)
 from PySide6.QtCore import Signal
+from PySide6.QtWidgets import (
+    QComboBox,
+    QFileDialog,
+    QFormLayout,
+    QGroupBox,
+    QHBoxLayout,
+    QHeaderView,
+    QLabel,
+    QLineEdit,
+    QMessageBox,
+    QPushButton,
+    QTableWidget,
+    QVBoxLayout,
+    QWidget,
+)
 
 from core.journal_engine import (
-    JournalEngine,
     ColumnMapping,
     HierarchyRule,
+    JournalEngine,
 )
-from core.theme import PRIMARY_BUTTON_STYLE
 from core.sheet_selector import SheetSelector
 from core.utils import find_best_sheet
 
@@ -108,10 +118,11 @@ class JournalTool(QWidget):
         self.combo_credit = QComboBox()
         self.combo_account_code = QComboBox()
         self.combo_account_name = QComboBox()
+        self.combo_abstract = QComboBox()
 
         for combo in [self.combo_date, self.combo_voucher_type, self.combo_voucher_no,
                        self.combo_debit, self.combo_credit, self.combo_account_code,
-                       self.combo_account_name]:
+                       self.combo_account_name, self.combo_abstract]:
             combo.currentTextChanged.connect(self._on_mapping_changed)
 
         self.journal_form.addRow("日期列:", self.combo_date)
@@ -121,6 +132,10 @@ class JournalTool(QWidget):
         self.journal_form.addRow("贷方金额列:", self.combo_credit)
         self.journal_form.addRow("科目代码列:", self.combo_account_code)
         self.journal_form.addRow("科目名称列:", self.combo_account_name)
+        self.journal_form.addRow("摘要列:", self.combo_abstract)
+        self.journal_form.addRow(
+            QLabel("摘要列用于对方科目按「凭证编号+摘要」分组（规则1），可留空"),
+        )
         layout.addWidget(self.journal_form_widget)
         self.journal_form_widget.setVisible(False)
 
@@ -192,6 +207,8 @@ class JournalTool(QWidget):
             self._load_balance_from(file_path, sheet=sheet_name)
 
     def _populate_balance_combos(self) -> None:
+        if self._balance_df is None:
+            return
         cols = list(self._balance_df.columns)
         self.combo_balance_code.clear()
         self.combo_balance_code.addItems(cols)
@@ -284,10 +301,12 @@ class JournalTool(QWidget):
             self._load_journal_from(file_path, sheet=sheet_name)
 
     def _populate_journal_combos(self) -> None:
+        if self._journal_df is None:
+            return
         cols = list(self._journal_df.columns)
         combos = [self.combo_date, self.combo_voucher_type, self.combo_voucher_no,
                    self.combo_debit, self.combo_credit, self.combo_account_code,
-                   self.combo_account_name]
+                   self.combo_account_name, self.combo_abstract]
         for c in combos:
             c.clear()
             c.addItem("(未选择)")
@@ -305,6 +324,7 @@ class JournalTool(QWidget):
             "credit": self.combo_credit,
             "account_code": self.combo_account_code,
             "account_name": self.combo_account_name,
+            "abstract": self.combo_abstract,
         }
         for field, col in vars(mapping).items():
             if col and col in cols and field in field_to_combo:
@@ -313,8 +333,6 @@ class JournalTool(QWidget):
 
     def _on_mapping_changed(self) -> None:
         # 将 UI 选择同步到 mapping
-        cols = list(self._journal_df.columns) if self._journal_df is not None else []
-
         def get_idx_text(combo) -> str:
             text = combo.currentText()
             return text if text != "(未选择)" else ""
@@ -326,12 +344,15 @@ class JournalTool(QWidget):
         self._mapping.credit = get_idx_text(self.combo_credit)
         self._mapping.account_code = get_idx_text(self.combo_account_code)
         self._mapping.account_name = get_idx_text(self.combo_account_name)
+        self._mapping.abstract = get_idx_text(self.combo_abstract)
 
         # 自动预览（如果两边都加载了）
         if self._journal_df is not None and self._balance_df is not None:
             self._refresh_preview()
 
     def _refresh_preview(self) -> None:
+        if self._journal_df is None:
+            return
         try:
             result = self._engine.process(
                 self._journal_df, self._mapping, self._hierarchy
@@ -408,7 +429,7 @@ class JournalTool(QWidget):
         # 确保所有列名都是字符串
         df.columns = [str(c) for c in df.columns]
         # 去重列名（防止出现重复）
-        seen = {}
+        seen: dict[str, int] = {}
         new_cols = []
         for c in df.columns:
             if c in seen:

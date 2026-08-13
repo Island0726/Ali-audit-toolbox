@@ -2,11 +2,12 @@
 from __future__ import annotations
 
 import pytest
-
 from openpyxl import Workbook
 
 from core.utils import (
-    smart_header_row, list_excel_sheets, find_best_sheet,
+    find_best_sheet,
+    list_excel_sheets,
+    smart_header_row,
 )
 
 

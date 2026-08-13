@@ -5,7 +5,6 @@ import os
 import re
 from dataclasses import dataclass, field
 
-
 ILLEGAL_CHARS_PATTERN = re.compile(r'[/:*?"<>|]')
 
 
@@ -50,7 +49,7 @@ class RenameEngine:
         files: list[FileInfo] = []
 
         if include_subfolders:
-            for root, dirs, filenames in os.walk(path):
+            for root, _dirs, filenames in os.walk(path):
                 for fname in filenames:
                     full = os.path.join(root, fname)
                     files.append(FileInfo(full_path=full, filename=fname, is_dir=False))
@@ -135,7 +134,6 @@ class RenameEngine:
         on_conflict: str = "skip",
     ) -> RenameResult:
         """执行重命名。
-        
         Args:
             items: 预览项列表
             on_conflict: 冲突处理策略 — "skip" | "overwrite" | "suffix"

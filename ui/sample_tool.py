@@ -2,24 +2,44 @@
 from __future__ import annotations
 
 import os
-import pandas as pd
-from PySide6.QtWidgets import (
-    QWidget, QVBoxLayout, QHBoxLayout, QLabel, QLineEdit, QPushButton,
-    QTableWidget, QTableWidgetItem, QHeaderView, QFileDialog, QMessageBox,
-    QGroupBox, QComboBox, QFormLayout, QRadioButton, QButtonGroup,
-    QCheckBox, QTextEdit, QStackedWidget, QGridLayout, QSplitter,
-)
-from PySide6.QtCore import Qt, Signal, QTimer, QSettings
 
-from core.sample_engine import (
-    build_subject_filter, build_sample_rule, SampleConfig, execute_sampling,
-    SubjectFilter,
+import pandas as pd
+from PySide6.QtCore import QSettings, Qt, QTimer, Signal
+from PySide6.QtWidgets import (
+    QButtonGroup,
+    QCheckBox,
+    QComboBox,
+    QFileDialog,
+    QFormLayout,
+    QGridLayout,
+    QGroupBox,
+    QHBoxLayout,
+    QHeaderView,
+    QLabel,
+    QLineEdit,
+    QMessageBox,
+    QPushButton,
+    QRadioButton,
+    QSplitter,
+    QStackedWidget,
+    QTableWidget,
+    QTextEdit,
+    QVBoxLayout,
+    QWidget,
 )
+
+from core.db_connector import DBConfig, DBConnector
 from core.journal_engine import JournalEngine
-from core.utils import smart_header_row, find_best_sheet
+from core.sample_engine import (
+    SampleConfig,
+    SubjectFilter,
+    build_sample_rule,
+    build_subject_filter,
+    execute_sampling,
+)
 from core.sheet_selector import SheetSelector
 from core.theme import PRIMARY_BUTTON_STYLE
-from core.db_connector import DBConfig, DBConnector
+from core.utils import find_best_sheet, smart_header_row
 
 
 class SecurePasswordEdit(QLineEdit):
@@ -161,7 +181,7 @@ class SampleTool(QWidget):
         self.column_form = QFormLayout()
         self.mappers: dict[str, QComboBox] = {}
         for field in ["日期列", "凭证号列", "科目代码列", "科目名称列",
-                       "对方科目列", "一级科目列",
+                       "一级科目列",
                        "摘要列", "借方金额列", "贷方金额列"]:
             combo = QComboBox()
             combo.addItem("(未选择)")
@@ -358,16 +378,16 @@ class SampleTool(QWidget):
     def _load_db_config(self) -> None:
         """从 QSettings 恢复上次的数据库连接信息"""
         s = self._settings
-        self.db_host.setText(s.value("db_host", "127.0.0.1"))
-        self.db_port.setText(s.value("db_port", "3306"))
-        self.db_user.setText(s.value("db_user", "root"))
-        self.db_database.setText(s.value("db_database", ""))
-        self.db_where.setText(s.value("db_where", ""))
+        self.db_host.setText(str(s.value("db_host", "127.0.0.1")))
+        self.db_port.setText(str(s.value("db_port", "3306")))
+        self.db_user.setText(str(s.value("db_user", "root")))
+        self.db_database.setText(str(s.value("db_database", "")))
+        self.db_where.setText(str(s.value("db_where", "")))
         # 密码：仅当用户选择保存时才恢复
-        save_pwd = s.value("db_save_pwd", "false")
+        save_pwd = str(s.value("db_save_pwd", "false"))
         self.db_save_pwd.setChecked(save_pwd == "true")
         if save_pwd == "true":
-            self.db_password.setText(s.value("db_password", ""))
+            self.db_password.setText(str(s.value("db_password", "")))
 
     def _save_db_config(self) -> None:
         """保存当前数据库连接信息到 QSettings"""
@@ -408,7 +428,7 @@ class SampleTool(QWidget):
             self.db_table.clear()
             self.db_table.addItems(tables)
             # 恢复上次选择的表
-            last_table = self._settings.value("db_table", "")
+            last_table = str(self._settings.value("db_table", ""))
             if last_table and last_table in tables:
                 self.db_table.setCurrentText(last_table)
             self.db_table.setEnabled(True)
@@ -529,15 +549,14 @@ class SampleTool(QWidget):
 
     def _auto_map_columns(self, df: pd.DataFrame) -> None:
         KEYWORDS = {
-            "日期列": ["日期", "凭证日期", "记账日期"],
-            "凭证号列": ["凭证号", "凭证编号", "编号"],
-            "科目代码列": ["科目代码", "科目编码", "科目编号"],
-            "科目名称列": ["科目名称", "科目"],
-            "对方科目列": ["对方科目", "对方", "对方科目名称"],
-            "一级科目列": ["一级科目", "一级"],
-            "摘要列": ["摘要", "说明", "备注"],
-            "借方金额列": ["借方", "借方金额"],
-            "贷方金额列": ["贷方", "贷方金额"],
+            "日期列": ["日期", "凭证日期", "记账日期", "GL日期"],
+            "凭证号列": ["凭证号", "凭证编号", "编号", "单据编号"],
+            "科目代码列": ["科目代码", "科目编码", "科目编号", "会计科目代码"],
+            "科目名称列": ["科目名称", "科目", "会计科目描述"],
+            "一级科目列": ["一级科目", "一级", "打标"],
+            "摘要列": ["摘要", "说明", "备注", "日记帐行说明"],
+            "借方金额列": ["借方", "借方金额", "本币借项发生额"],
+            "贷方金额列": ["贷方", "贷方金额", "本币贷项发生额"],
         }
         cols = list(df.columns)
         for field, kws in KEYWORDS.items():
@@ -611,6 +630,7 @@ class SampleTool(QWidget):
         rule_mode = rule_mode_map[rule_mode_id]
 
         try:
+            params: dict[str, object] = {}
             if rule_mode == "amount":
                 params = {
                     "big_threshold": float(self.amount_big.text() or 0),

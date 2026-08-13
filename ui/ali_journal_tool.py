@@ -6,18 +6,30 @@
 from __future__ import annotations
 
 import os
-import pandas as pd
-from PySide6.QtWidgets import (
-    QWidget, QVBoxLayout, QHBoxLayout, QLabel, QLineEdit, QPushButton,
-    QTableWidget, QTableWidgetItem, QHeaderView, QFileDialog, QMessageBox,
-    QGroupBox, QComboBox, QFormLayout, QSplitter,
-)
-from PySide6.QtCore import Qt, Signal
 
-from core.journal_engine import JournalEngine, ColumnMapping
-from core.utils import smart_header_row, find_best_sheet
+import pandas as pd
+from PySide6.QtCore import Qt, Signal
+from PySide6.QtWidgets import (
+    QComboBox,
+    QFileDialog,
+    QFormLayout,
+    QGroupBox,
+    QHBoxLayout,
+    QHeaderView,
+    QLabel,
+    QLineEdit,
+    QMessageBox,
+    QPushButton,
+    QSplitter,
+    QTableWidget,
+    QVBoxLayout,
+    QWidget,
+)
+
+from core.journal_engine import ColumnMapping, JournalEngine
 from core.sheet_selector import SheetSelector
 from core.theme import PRIMARY_BUTTON_STYLE
+from core.utils import find_best_sheet, smart_header_row
 
 
 class AliCounterpartTool(QWidget):
@@ -183,7 +195,7 @@ class AliCounterpartTool(QWidget):
         KEYWORDS = {
             "日期列": ["GL日期", "日期", "凭证日期", "记账日期"],
             "凭证号列": ["单据编号", "凭证号", "凭证编号", "编号"],
-            "科目代码列": ["科目代码", "科目编码", "科目编号"],
+            "科目代码列": ["科目代码", "科目编码", "科目编号", "会计科目代码"],
             "科目名称列": ["会计科目描述", "科目名称", "科目"],
             "摘要列": ["日记帐行说明", "摘要", "说明", "备注"],
             "借方金额列": ["本币借项发生额", "借方", "借方金额"],
@@ -247,14 +259,21 @@ class AliCounterpartTool(QWidget):
     def _on_save(self) -> None:
         if not hasattr(self, "_result_df") or self._result_df is None:
             return
-        save_path, _ = QFileDialog.getSaveFileName(
-            self, "保存结果", "序时帐_对方科目.xlsx",
-            "Excel 文件 (*.xlsx)"
+        save_path, selected_filter = QFileDialog.getSaveFileName(
+            self, "保存结果", "序时帐_对方科目",
+            "CSV 文件 (*.csv);;Excel 文件 (*.xlsx)"
         )
         if not save_path:
             return
+        # 用户未输入扩展名时，按所选过滤器补全
+        if not os.path.splitext(save_path)[1]:
+            save_path += ".csv" if "CSV" in selected_filter else ".xlsx"
         try:
-            self._result_df.to_excel(save_path, index=False)
+            if save_path.lower().endswith(".csv"):
+                # 数据量可能很大：CSV 保存更快、文件更小（utf-8-sig 兼容 Excel 中文）
+                self._result_df.to_csv(save_path, index=False, encoding="utf-8-sig")
+            else:
+                self._result_df.to_excel(save_path, index=False)
             self.status_message.emit(f"已保存到: {os.path.basename(save_path)}")
             QMessageBox.information(self, "保存成功", f"已保存 {len(self._result_df)} 行到:\n{save_path}")
         except Exception as e:

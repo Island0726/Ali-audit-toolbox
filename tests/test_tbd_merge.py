@@ -2,9 +2,9 @@
 from __future__ import annotations
 
 import os
-import pytest
-import pandas as pd
 
+import pandas as pd
+import pytest
 
 from core.tbd_merge_engine import TBDMergeEngine
 
@@ -101,7 +101,7 @@ class TestTBDMerge:
 
     def test_no_files_raises(self):
         engine = TBDMergeEngine()
-        with pytest.raises(Exception):
+        with pytest.raises(ValueError):
             engine.check_and_merge([])
 
     def test_csv_support(self, tmp_path):
@@ -125,9 +125,6 @@ class TestTBDMerge:
 
     def test_save_as_csv(self, tmp_path):
         """保存为 CSV（大数据量场景）"""
-        df = pd.DataFrame({
-            "会计科目代码": ["1001"], "单据编号": ["000001"],
-        })
         f = _make_tbd(tmp_path, "a.xlsx", [["1001", "总账专用", "阿里有限公司", 1, "100", "0", "000001"]])
         engine = TBDMergeEngine()
         result = engine.check_and_merge([f])

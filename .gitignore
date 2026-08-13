@@ -1,9 +1,9 @@
 dist/
 build/
-*.spec
 .pytest_cache/
 __pycache__/
 .superpowers/
 .venv/
+.venv-build/
 .DS_Store
 backups/

@@ -39,7 +39,7 @@ def split_by_company(tagged_csv, index_table_path, project_period,
         df = pd.read_csv(tagged_csv, dtype={"法人公司名称": str, "会计科目代码": str,
                                             "打标": str, "公司代码": str}, low_memory=False)
     except Exception as e:
-        raise TaggerError(f"读取打标数据失败：{e}")
+        raise TaggerError(f"读取打标数据失败：{e}") from e
     if "公司代码" not in df.columns:
         raise TaggerError("打标数据中缺少'公司代码'列，无法按索引表拆分")
     log(f"[信息] 读取打标数据完成，共 {len(df)} 行")
@@ -49,7 +49,7 @@ def split_by_company(tagged_csv, index_table_path, project_period,
     try:
         index_df = pd.read_excel(index_table_path, dtype=str)
     except Exception as e:
-        raise TaggerError(f"读取索引表失败：{e}")
+        raise TaggerError(f"读取索引表失败：{e}") from e
     missing = [c for c in REQUIRED_COLS if c not in index_df.columns]
     if missing:
         raise TaggerError(f"索引表缺少必需列：{missing}（需要 4 列：公司代码、法人公司代码、法人公司名称、项目负责人）")

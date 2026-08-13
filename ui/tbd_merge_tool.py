@@ -8,13 +8,22 @@ from __future__ import annotations
 import os
 import threading
 
-
+from PySide6.QtCore import QObject, Signal
 from PySide6.QtWidgets import (
-    QWidget, QVBoxLayout, QHBoxLayout, QLabel, QPushButton,
-    QFileDialog, QMessageBox, QGroupBox, QListWidget, QProgressBar,
-    QTextEdit, QAbstractItemView, QInputDialog,
+    QAbstractItemView,
+    QFileDialog,
+    QGroupBox,
+    QHBoxLayout,
+    QInputDialog,
+    QLabel,
+    QListWidget,
+    QMessageBox,
+    QProgressBar,
+    QPushButton,
+    QTextEdit,
+    QVBoxLayout,
+    QWidget,
 )
-from PySide6.QtCore import Signal, QObject
 
 from core.tbd_merge_engine import TBDMergeEngine
 
@@ -191,7 +200,7 @@ class TBDMergeTool(QWidget):
 
             reply = QMessageBox.warning(
                 self, "需要复核确认",
-                f"检查发现以下问题:\n\n" + "\n\n".join(sections)
+                "检查发现以下问题:\n\n" + "\n\n".join(sections)
                 + f"\n\n是否确认继续合并？（共 {result.total_rows} 行）",
                 QMessageBox.Yes | QMessageBox.No,
             )

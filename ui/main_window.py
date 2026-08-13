@@ -2,26 +2,42 @@
 from __future__ import annotations
 
 import os
+from typing import TypedDict
 
+from PySide6.QtCore import QObject, QSize, Qt
+from PySide6.QtGui import QDragEnterEvent, QDragMoveEvent, QDropEvent
 from PySide6.QtWidgets import (
-    QMainWindow, QWidget, QHBoxLayout, QVBoxLayout, QListWidget,
-    QListWidgetItem, QStackedWidget, QStatusBar, QLabel, QFrame,
-    QComboBox, QToolBar, QSizePolicy, QScrollArea,
+    QComboBox,
+    QFrame,
+    QHBoxLayout,
+    QLabel,
+    QListWidget,
+    QListWidgetItem,
+    QMainWindow,
+    QScrollArea,
+    QSizePolicy,
+    QStackedWidget,
+    QStatusBar,
+    QToolBar,
+    QVBoxLayout,
+    QWidget,
 )
-from PySide6.QtCore import Qt, QSize, QObject
-from PySide6.QtGui import QDragEnterEvent, QDropEvent
 
 from core.theme import ThemeMode, theme_manager
-
-from ui.rename_tool import RenameTool
-from ui.link_tool import LinkTool
-from ui.journal_tool import JournalTool
 from ui.ali_journal_tool import AliCounterpartTool
 from ui.bankflow_tool import BankflowTool
+from ui.journal_tool import JournalTool
+from ui.link_tool import LinkTool
+from ui.rename_tool import RenameTool
 from ui.sample_tool import SampleTool
-from ui.tbd_tool import TBDTool
 from ui.tbd_merge_tool import TBDMergeTool
+from ui.tbd_tool import TBDTool
 
+
+class _ToolDef(TypedDict):
+    name: str
+    icon: str
+    widget: type[QWidget] | None
 
 # 各工具支持的拖放文件类型
 TOOL_FILE_FILTERS = {
@@ -42,7 +58,7 @@ class MainWindow(QMainWindow):
 
         self.setAcceptDrops(True)   # 主窗口接收拖放
 
-        self._tools = [
+        self._tools: list[_ToolDef] = [
             {"name": "批量修改文件名", "icon": "📝", "widget": RenameTool},
             {"name": "序时帐处理", "icon": "📋", "widget": JournalTool},
             {"name": "阿里TBD打标", "icon": "🏷️", "widget": TBDTool},
@@ -61,6 +77,7 @@ class MainWindow(QMainWindow):
         self._theme_toolbar: QToolBar | None = None
         self._theme_combo: QComboBox | None = None
         self._setup_theme_toolbar()
+        assert self._theme_combo is not None
         theme_manager.on_change(self._on_theme_changed)
         theme_manager.apply(ThemeMode.AUTO)
 
@@ -91,7 +108,7 @@ class MainWindow(QMainWindow):
         self.sidebar_list.setObjectName("sidebar_list")
         self.sidebar_list.setSizePolicy(QSizePolicy.Preferred, QSizePolicy.Expanding)
 
-        for i, tool in enumerate(self._tools):
+        for _i, tool in enumerate(self._tools):
             item = QListWidgetItem(f"  {tool['icon']}  {tool['name']}")
             item.setSizeHint(QSize(0, 44))
             self.sidebar_list.addItem(item)
@@ -160,7 +177,9 @@ class MainWindow(QMainWindow):
     # ── 主题切换 ──
 
     def _on_theme_combo_changed(self, _idx: int) -> None:
-        mode = self._theme_combo.currentData()
+        combo = self._theme_combo
+        assert combo is not None
+        mode = combo.currentData()
         theme_manager.apply(mode)
         self._apply_sidebar_style(theme_manager.current_effective())
 
@@ -169,8 +188,12 @@ class MainWindow(QMainWindow):
 
     def _apply_sidebar_style(self, mode: ThemeMode) -> None:
         """侧边栏背景色单独控制（不依赖全局 stylesheet）"""
+        sidebar = self.sidebar_list.parentWidget()
+        stack_parent = self.stack.parentWidget()
+        if sidebar is None or stack_parent is None:
+            return
         if mode == ThemeMode.DARK:
-            self.sidebar_list.parentWidget().setStyleSheet("""
+            sidebar.setStyleSheet("""
                 QFrame#sidebar {
                     background-color: #2a2a2a;
                     border-right: 1px solid #555;
@@ -178,9 +201,9 @@ class MainWindow(QMainWindow):
                 QLabel { color: #e6e6e6; }
             """)
             self.stack.setStyleSheet("background-color: #1e1e1e;")
-            self.stack.parentWidget().setStyleSheet("QScrollArea { border: none; }")
+            stack_parent.setStyleSheet("QScrollArea { border: none; }")
         else:
-            self.sidebar_list.parentWidget().setStyleSheet("""
+            sidebar.setStyleSheet("""
                 QFrame#sidebar {
                     background-color: #f5f5f7;
                     border-right: 1px solid #ddd;
@@ -199,7 +222,7 @@ class MainWindow(QMainWindow):
                     return
         event.ignore()
 
-    def dragMoveEvent(self, event: QDragEnterEvent) -> None:
+    def dragMoveEvent(self, event: QDragMoveEvent) -> None:
         if event.mimeData().hasUrls():
             event.acceptProposedAction()
 

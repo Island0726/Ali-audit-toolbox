@@ -2,8 +2,10 @@
 from __future__ import annotations
 
 from dataclasses import dataclass
+
 import pandas as pd
 from sqlalchemy import create_engine, inspect, text
+from sqlalchemy.engine import Engine
 
 
 @dataclass
@@ -21,7 +23,7 @@ class DBConnector:
 
     def __init__(self, cfg: DBConfig):
         self._cfg = cfg
-        self._engine = None
+        self._engine: Engine | None = None
 
     def engine(self):
         if self._engine is None:

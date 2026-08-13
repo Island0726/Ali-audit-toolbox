@@ -5,8 +5,13 @@ import pandas as pd
 import pytest
 
 from core.bankflow_engine import (
-    GLConfig, BankConfig, GLProcessor, BankProcessor,
-    ReconciliationEngine, safe_float, format_date,
+    BankConfig,
+    BankProcessor,
+    GLConfig,
+    GLProcessor,
+    ReconciliationEngine,
+    format_date,
+    safe_float,
 )
 
 

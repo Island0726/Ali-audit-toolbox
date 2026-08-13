@@ -8,11 +8,10 @@
 """
 from __future__ import annotations
 
-from dataclasses import dataclass
 import re
+from dataclasses import dataclass
 
 import pandas as pd
-
 
 # ── 科目过滤 ──
 
@@ -161,7 +160,7 @@ class DateRule(SampleRule):
         if per_month <= 0:
             return df.copy()
         result = []
-        for month, group in df.groupby("_month_"):
+        for _month, group in df.groupby("_month_"):
             n = min(per_month, len(group))
             result.append(group.sample(n=n, random_state=42))
         return pd.concat(result, ignore_index=True) if result else df.iloc[0:0]
@@ -362,6 +361,25 @@ def execute_sampling(
         df["_month_"] = dt.dt.to_period("M")
         df["__dt__"] = dt
 
+    # 2b. 计算对方科目（复用 journal_engine 逻辑）
+    #     必须在科目过滤/抽样之前、在完整数据上计算：同凭证未通过过滤或
+    #     未被抽中的反向行也要参与对方科目计算，否则抽查底稿中对方科目
+    #     会因凭证不完整而大面积为空
+    from core.journal_engine import ColumnMapping
+    mapping = ColumnMapping(
+        date=config.date_col,
+        voucher_type="",
+        voucher_no=config.voucher_col,
+        debit=config.debit_col,
+        credit=config.credit_col,
+        account_code=config.account_code_col,
+        account_name=config.account_name_col,
+        abstract=config.abstract_col,
+    )
+    df_for_cp = df.reset_index(drop=True)   # 对齐 _compute_counterparts 的 RangeIndex 返回
+    counterpart_series, _ = counterpart_engine._compute_counterparts(df_for_cp, mapping)
+    df["__对方科目__"] = counterpart_series.values
+
     # 3. 科目过滤
     mask = config.subject_filter.apply(
         df, config.account_code_col, config.account_name_col
@@ -384,23 +402,7 @@ def execute_sampling(
 
     # 4. 抽样
     sampled = config.sample_rule.sample(filtered, "__净额__")
-    sampled = sampled.reset_index(drop=True)  # 重置索引，避免不再连续导致对方科目计算越界
-
-    # 5. 计算对方科目（复用 journal_engine 逻辑）
-    from core.journal_engine import ColumnMapping
-    mapping = ColumnMapping(
-        date=config.date_col,
-        voucher_type="",
-        voucher_no=config.voucher_col,
-        debit=config.debit_col,
-        credit=config.credit_col,
-        account_code=config.account_code_col,
-        account_name=config.account_name_col,
-        abstract=config.abstract_col,
-    )
-
-    counterpart_series, _ = counterpart_engine._compute_counterparts(sampled, mapping)
-    cp = counterpart_series
+    sampled = sampled.reset_index(drop=True)
 
     # 6. 构建输出
     result = pd.DataFrame({
@@ -408,7 +410,7 @@ def execute_sampling(
         "凭证编号": sampled[config.voucher_col].astype(str) if config.voucher_col else "",
         "业务内容": sampled[config.abstract_col].astype(str) if config.abstract_col else "",
         "明细科目": sampled[config.account_name_col].astype(str) if config.account_name_col else "",
-        "对方科目": cp.values,
+        "对方科目": sampled["__对方科目__"].astype(str),
         "金额": sampled["__净额__"],
     })
 

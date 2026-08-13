@@ -1,0 +1,27 @@
+[project]
+name = "audit-toolbox"
+version = "1.0.0"
+description = "审计工具箱 — 审计常用小工具集 (PySide6)"
+requires-python = ">=3.9"
+
+[tool.ruff]
+line-length = 100
+target-version = "py39"
+
+[tool.ruff.lint]
+select = ["E", "F", "W", "I", "B"]
+# E501 行长限制暂不强制（中文文案行长常见）
+ignore = ["E501"]
+
+[tool.mypy]
+python_version = "3.9"
+ignore_missing_imports = true
+no_implicit_optional = true
+check_untyped_defs = true
+warn_unused_ignores = true
+# PySide6 官方 stub 不完整（Qt.Vertical、QPalette.Window 等运行时有效），
+# 禁用纯 stub 缺陷导致的误报；真实逻辑错误仍会被报告
+disable_error_code = ["attr-defined"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]

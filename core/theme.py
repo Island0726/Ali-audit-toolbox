@@ -10,9 +10,8 @@ from __future__ import annotations
 from enum import Enum
 
 from PySide6.QtCore import Qt, QTimer
-from PySide6.QtGui import QPalette, QColor, QGuiApplication
-from PySide6.QtWidgets import QTableWidgetItem
-from PySide6.QtWidgets import QApplication
+from PySide6.QtGui import QColor, QGuiApplication, QPalette
+from PySide6.QtWidgets import QApplication, QTableWidgetItem
 
 
 class ThemeMode(Enum):
@@ -84,7 +83,6 @@ def apply_palette(palette_dict: dict[str, str]) -> None:
 
 def get_stylesheet(palette_dict: dict[str, str], combo_dark: bool = False) -> str:
     """生成全局样式表，匹配当前主题"""
-    bg = palette_dict["Window"]
     fg = palette_dict["WindowText"]
     base = palette_dict["Base"]
     btn = palette_dict["Button"]
@@ -279,7 +277,9 @@ class ThemeManager:
     def _apply_effective(self, mode: ThemeMode) -> None:
         palette = LIGHT_PALETTE if mode == ThemeMode.LIGHT else DARK_PALETTE
         apply_palette(palette)
-        QApplication.instance().setStyleSheet(get_stylesheet(palette))
+        app = QApplication.instance()
+        if app is not None:
+            app.setStyleSheet(get_stylesheet(palette))
 
         # 通知所有回调（让 main_window 更新 sidebar 等）
         for cb in self._on_change_callbacks:

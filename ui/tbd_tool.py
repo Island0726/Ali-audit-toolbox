@@ -1,8 +1,8 @@
 """阿里TBD打标 — 嵌入迁移后的 TBD 核心 UI"""
 from __future__ import annotations
 
-from PySide6.QtWidgets import QWidget, QVBoxLayout
 from PySide6.QtCore import Signal
+from PySide6.QtWidgets import QVBoxLayout, QWidget
 
 from core.tbd_app import TBDMainWidget
 

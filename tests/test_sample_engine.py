@@ -1,14 +1,24 @@
 """凭证抽样引擎测试"""
 from __future__ import annotations
 
-import pytest
 import pandas as pd
+import pytest
 
 from core.sample_engine import (
-    SpecificFilter, TopLevelFilter, FuzzyFilter,
-    build_subject_filter, AmountRule, DateRule, RatioRule,
-    MaxCountRule, ExtremeRule, CutoffRule, FullRule,
-    build_sample_rule, SampleConfig, execute_sampling,
+    AmountRule,
+    CutoffRule,
+    DateRule,
+    ExtremeRule,
+    FullRule,
+    FuzzyFilter,
+    MaxCountRule,
+    RatioRule,
+    SampleConfig,
+    SpecificFilter,
+    TopLevelFilter,
+    build_sample_rule,
+    build_subject_filter,
+    execute_sampling,
 )
 
 
@@ -290,3 +300,48 @@ class TestIntegration:
         result = execute_sampling(sample_df, config, engine)
         # 抽查结果至少包含 1002 和 1002.01 两行（它们的净额都是正数）
         assert (result["金额"] >= 0).all()
+
+
+class TestCounterpartInSampling:
+    """对方科目应在完整数据上计算，避免过滤/抽样导致凭证不完整而为空"""
+
+    @staticmethod
+    def _voucher_df():
+        # 一张两行凭证：借应收账款 / 贷营业收入
+        return pd.DataFrame({
+            "日期": ["2024-01-15", "2024-01-15"],
+            "凭证号": [1, 1],
+            "科目代码": ["1122", "6001"],
+            "科目名称": ["应收账款", "营业收入"],
+            "摘要": ["销售商品", "销售商品"],
+            "借方金额": [100000, 0],
+            "贷方金额": [0, 99000],
+        })
+
+    def test_counterpart_survives_subject_filter(self):
+        """科目过滤掉贷方行后，借方行对方科目仍来自完整凭证"""
+        from core.journal_engine import JournalEngine
+        config = SampleConfig(
+            subject_filter=SpecificFilter(["1122"]),
+            sample_rule=FullRule(),
+            date_col="日期", voucher_col="凭证号", summary_col="摘要",
+            account_code_col="科目代码", account_name_col="科目名称",
+            debit_col="借方金额", credit_col="贷方金额", abstract_col="摘要",
+        )
+        result = execute_sampling(self._voucher_df(), config, JournalEngine())
+        assert len(result) == 1
+        assert result["对方科目"].iloc[0] == "营业收入"
+
+    def test_counterpart_survives_partial_sample(self):
+        """抽样只抽中凭证的一行时，对方科目仍来自完整凭证"""
+        from core.journal_engine import JournalEngine
+        config = SampleConfig(
+            subject_filter=SpecificFilter(["1122", "6001"]),
+            sample_rule=AmountRule(big_threshold=99999, small_ratio=0.0),
+            date_col="日期", voucher_col="凭证号", summary_col="摘要",
+            account_code_col="科目代码", account_name_col="科目名称",
+            debit_col="借方金额", credit_col="贷方金额", abstract_col="摘要",
+        )
+        result = execute_sampling(self._voucher_df(), config, JournalEngine())
+        assert len(result) == 1   # 只有 100000 大额行被抽中
+        assert result["对方科目"].iloc[0] == "营业收入"

@@ -2,13 +2,26 @@
 from __future__ import annotations
 
 import os
-from PySide6.QtWidgets import (
-    QWidget, QVBoxLayout, QHBoxLayout, QLabel, QLineEdit,
-    QPushButton, QTableWidget, QTableWidgetItem, QHeaderView,
-    QFileDialog, QCheckBox, QProgressBar, QMessageBox,
-    QGroupBox, QButtonGroup, QRadioButton,
-)
+
 from PySide6.QtCore import Signal
+from PySide6.QtWidgets import (
+    QButtonGroup,
+    QCheckBox,
+    QFileDialog,
+    QGroupBox,
+    QHBoxLayout,
+    QHeaderView,
+    QLabel,
+    QLineEdit,
+    QMessageBox,
+    QProgressBar,
+    QPushButton,
+    QRadioButton,
+    QTableWidget,
+    QTableWidgetItem,
+    QVBoxLayout,
+    QWidget,
+)
 
 from core.link_engine import LinkEngine, LinkInfo
 from core.theme import PRIMARY_BUTTON_STYLE, get_text_color
@@ -205,7 +218,7 @@ class LinkTool(QWidget):
         self._radio_groups: list[RadioGroup] = []
         self._edit_replacements: list[QLineEdit] = []
 
-        for row, (link, info) in enumerate(self._links.items()):
+        for row, (link, _info) in enumerate(self._links.items()):
             # 原链接 — 显式设置文字颜色 + 允许换行
             item = QTableWidgetItem(link)
             item.setForeground(get_text_color())
@@ -293,7 +306,7 @@ class LinkTool(QWidget):
             f"  失败: {result.failed}"
         )
         if result.errors:
-            summary += f"\n\n错误详情:\n" + "\n".join(result.errors[:10])
+            summary += "\n\n错误详情:\n" + "\n".join(result.errors[:10])
             if len(result.errors) > 10:
                 summary += f"\n... 共 {len(result.errors)} 条错误"
 

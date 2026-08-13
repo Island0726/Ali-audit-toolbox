@@ -3,9 +3,9 @@ from __future__ import annotations
 
 import os
 import tempfile
+
 import pytest
 from PySide6.QtWidgets import QApplication
-
 
 _app = None
 

@@ -5,8 +5,12 @@ import pytest
 from PySide6.QtWidgets import QApplication
 
 from core.theme import (
-    ThemeMode, theme_manager, apply_palette,
-    LIGHT_PALETTE, DARK_PALETTE, get_stylesheet,
+    DARK_PALETTE,
+    LIGHT_PALETTE,
+    ThemeMode,
+    apply_palette,
+    get_stylesheet,
+    theme_manager,
 )
 
 
@@ -71,7 +75,7 @@ class TestThemeManager:
 
     def test_text_color_adapts_to_theme(self, qapp):
         from core.theme import get_text_color
-        
+
         theme_manager.apply(ThemeMode.LIGHT)
         light = get_text_color()
         theme_manager.apply(ThemeMode.DARK)

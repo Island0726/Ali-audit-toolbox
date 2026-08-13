@@ -36,4 +36,4 @@ class TestDBConnector:
         conn = DBConnector(cfg)
         # Should not raise, should return False (timeout or connection refused)
         result = conn.test()
-        assert result == False
+        assert not result
