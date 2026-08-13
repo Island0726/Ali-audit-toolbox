@@ -1,11 +1,9 @@
 @echo off
-chcp 65001 >nul
 setlocal enabledelayedexpansion
 title XindongTool - Windows Build
 
 echo ============================================
-echo   XindongTool (心动tool) Windows Build
-echo   (Requires: Python 3.10+ and NSIS)
+echo   XindongTool Windows Build
 echo ============================================
 echo.
 
@@ -19,22 +17,8 @@ if errorlevel 1 (
 )
 python --version
 
-REM ---- 2. Check NSIS ----
-set "MAKENSIS="
-where makensis >nul 2>&1 && set "MAKENSIS=makensis"
-if not defined MAKENSIS (
-    if exist "%ProgramFiles(x86)%\NSIS\makensis.exe" set "MAKENSIS=%ProgramFiles(x86)%\NSIS\makensis.exe"
-)
-if not defined MAKENSIS (
-    echo [WARNING] NSIS not found. Installer generation skipped.
-    echo            (Optional, only needed for setup installer)
-    echo.
-)
-
-REM ---- 3. Create clean venv (avoid bloating from unrelated packages in system Python) ----
+REM ---- 2. Create clean venv ----
 echo [1/3] Preparing build venv...
-REM Check the Windows venv structure (Scripts\python.exe), not just the folder:
-REM a venv created on macOS/Linux has bin/ instead of Scripts/ and is unusable here.
 if not exist ".venv-build\Scripts\python.exe" (
     if exist ".venv-build" rmdir /s /q ".venv-build"
     echo        Creating .venv-build ...
@@ -47,31 +31,24 @@ if not exist "%PY%" (
     goto :end_fail
 )
 
-echo [2/3] Installing dependencies (first run: 2-5 min)...
-"%PY%" -m pip install --upgrade pip >nul 2>&1
-"%PY%" -m pip install -r requirements.txt pyinstaller
+echo [2/3] Installing dependencies (Tsinghua mirror, first run 2-5 min)...
+"%PY%" -m pip install --upgrade pip -i https://pypi.tuna.tsinghua.edu.cn/simple >nul 2>&1
+"%PY%" -m pip install -r requirements.txt pyinstaller -i https://pypi.tuna.tsinghua.edu.cn/simple
 if errorlevel 1 goto :end_fail
 
-REM ---- 4. Clean old build ----
+REM ---- 3. Clean old build ----
 echo [3/3] Cleaning old build artifacts...
 if exist build rmdir /s /q build
 if exist "dist\XindongTool" rmdir /s /q "dist\XindongTool"
 if exist "dist\XindongTool.exe" del /q "dist\XindongTool.exe"
-if exist "dist\XindongTool-Setup-*.exe" del /q "dist\XindongTool-Setup-*.exe"
 
-REM ---- 5. PyInstaller build ----
-echo        Building (1-3 min)...
+REM ---- 4. PyInstaller onefile build ----
+echo        Building single EXE (1-3 min)...
 "%PY%" -m PyInstaller xindongtool_onefile.spec --noconfirm
 if errorlevel 1 goto :end_fail
 if not exist "dist\XindongTool.exe" (
     echo [ERROR] Build output missing.
     goto :end_fail
-)
-
-REM ---- 6. Optional NSIS installer ----
-if defined MAKENSIS (
-    echo [Optional] Generating NSIS installer...
-    "%MAKENSIS%" /DAPP_VERSION=1.0.0 installer.nsi
 )
 
 echo.
@@ -80,8 +57,8 @@ echo   Build complete!
 echo.
 echo   Single EXE: dist\XindongTool.exe
 echo.
-echo   Send this single file to colleagues - double-click to run.
-echo   (No installation needed, extracts to temp and runs)
+echo   Send this single file to colleagues.
+echo   Double-click to run, no installation needed.
 echo ============================================
 
 pause
