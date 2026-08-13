@@ -56,7 +56,11 @@ a = Analysis(
     ["main.py"],
     pathex=[],
     binaries=[],
-    datas=[],
+    # 必须打包源代码文件，否则打包后找不到 core/ 和 ui/ 目录
+    datas=[
+        ("core", "core"),
+        ("ui", "ui"),
+    ],
     hiddenimports=HIDDEN_IMPORTS,
     hookspath=[],
     hooksconfig={},
