@@ -78,9 +78,11 @@ def split_by_company(tagged_csv, index_table_path, project_period,
         fcode, fname, manager = code_to_info[code]
         group = group.drop(columns=["_公司代码_str"])
         group.insert(0, "项目负责人", manager)
-        safe_name = f"{fcode}_{fname}_{project_period}".replace("/", "_").replace("\\", "_")
+        from core.utils import safe_name as _safe
+        safe_name = _safe(f"{fcode}_{fname}_{project_period}")
         csv_file = csv_out / f"{safe_name}.csv"
-        group.to_csv(csv_file, index=False, encoding="utf-8-sig")
+        from core.utils import sanitize_csv_cells
+        sanitize_csv_cells(group).to_csv(csv_file, index=False, encoding="utf-8-sig")
         files.append(csv_file)
         if len(group) < excel_max_rows:
             xlsx_file = xlsx_out / f"{safe_name}.xlsx"

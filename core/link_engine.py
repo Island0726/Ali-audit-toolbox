@@ -7,6 +7,7 @@ from __future__ import annotations
 
 import os
 import re
+import shutil
 import xml.etree.ElementTree as ET
 from dataclasses import dataclass, field
 from html import unescape
@@ -378,10 +379,26 @@ class LinkEngine:
         1. 修改公式中的外部引用路径
         2. 修改超链接目标
         3. 修改 xl/externalLinks/_rels/externalLink*.xml.rels 中的 Target
+
+        执行前自动为每个文件创建备份（统一备份目录），崩溃可恢复。
         """
+        import datetime as _dt
         result = ExecuteResult()
+        # 统一备份目录：<首个文件所在目录>/link_backup_时间戳/
+        if files:
+            base = os.path.dirname(files[0])
+            stamp = _dt.datetime.now().strftime("%Y%m%d_%H%M%S")
+            backup_dir = os.path.join(base, f"link_backup_{stamp}")
+            os.makedirs(backup_dir, exist_ok=True)
+        else:
+            backup_dir = None
+
         for fp in files:
             try:
+                # 0. 首次改动前备份（rels 和公式是两步，中间崩溃可恢复）
+                if backup_dir:
+                    shutil.copy2(fp, os.path.join(backup_dir, os.path.basename(fp)))
+
                 # 1. 处理 externalLink*.xml.rels 中的路径（最关键）
                 r_rels, b_rels = self._process_external_link_rels(fp, replacements, breaks)
                 result.replaced += r_rels
@@ -396,6 +413,9 @@ class LinkEngine:
             except Exception as e:
                 result.failed += 1
                 result.errors.append(f"{os.path.basename(fp)}: {e}")
+
+        if backup_dir:
+            result.backup_dir = backup_dir
         return result
 
     def _process_external_link_rels(
@@ -513,6 +533,7 @@ class LinkEngine:
                             for bl in breaks:
                                 if bl in cell.value:
                                     cv = cached.get(sn, {}).get(cell.coordinate)
+                                    # 有缓存用缓存；无缓存置空（用户已确认断开）
                                     cell.value = cv if cv is not None else ""
                                     break
 
@@ -522,6 +543,9 @@ class LinkEngine:
                                 cell.hyperlink.target = replacements[t]
                             elif t in breaks:
                                 cell.hyperlink = None
-            wb.save(fp)
+            # 原子写入：先存临时文件再替换，崩溃不损坏原文件
+            tmp = fp + ".tmp"
+            wb.save(tmp)
+            os.replace(tmp, fp)
         finally:
             wb.close()

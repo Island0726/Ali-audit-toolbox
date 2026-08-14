@@ -16,7 +16,9 @@ from importlib.util import find_spec
 import numpy as np
 import pandas as pd
 
-warnings.filterwarnings('ignore')
+# 只抑制 pandas/openpyxl 的已知噪音警告，保留真实警告可见
+warnings.filterwarnings("ignore", category=FutureWarning)
+warnings.filterwarnings("ignore", module="openpyxl")
 
 HAS_RAPIDFUZZ = find_spec("rapidfuzz") is not None
 if HAS_RAPIDFUZZ:
@@ -153,7 +155,8 @@ class SimilarityEngine:
         t2 = DataCleaner.clean_name(b)
         if not t1 or not t2:
             return 0.0
-        if t1 in t2 or t2 in t1:
+        # 子串包含要求至少 3 字符，避免短串（如"公司"）误匹配任意包含它的长串
+        if (len(t1) >= 3 and t1 in t2) or (len(t2) >= 3 and t2 in t1):
             return 1.0
         if HAS_RAPIDFUZZ:
             return fuzz.token_sort_ratio(t1, t2) / 100.0
@@ -445,9 +448,20 @@ class ReconciliationEngine:
                 if b_idx in used_b:
                     continue
                 target = b_row['__bank_amount__']
+                # 候选行过多时组合爆炸：先按日期邻近排序，截断前 20 行
+                # （效果等同 L8 的 candidates[:40]，控制复杂度）
+                cand_idxs = g_grp.index.tolist()
+                if len(cand_idxs) > 20:
+                    cand_idxs = sorted(
+                        cand_idxs,
+                        key=lambda g: abs(
+                            (self.full_gl.loc[g, '__dt__'] - b_row['__dt__']).days
+                            if pd.notna(self.full_gl.loc[g, '__dt__']) else 999
+                        ),
+                    )[:20]
                 # 找 N:1 组合
-                for r in range(2, min(len(g_grp), 6) + 1):
-                    for combo in itertools.combinations(g_grp.index.tolist(), r):
+                for r in range(2, min(len(cand_idxs), 6) + 1):
+                    for combo in itertools.combinations(cand_idxs, r):
                         if any(g in used_g for g in combo):
                             continue
                         combo_sum = sum(

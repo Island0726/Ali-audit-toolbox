@@ -271,7 +271,8 @@ class AliCounterpartTool(QWidget):
         try:
             if save_path.lower().endswith(".csv"):
                 # 数据量可能很大：CSV 保存更快、文件更小（utf-8-sig 兼容 Excel 中文）
-                self._result_df.to_csv(save_path, index=False, encoding="utf-8-sig")
+                from core.utils import sanitize_csv_cells
+                sanitize_csv_cells(self._result_df).to_csv(save_path, index=False, encoding="utf-8-sig")
             else:
                 self._result_df.to_excel(save_path, index=False)
             self.status_message.emit(f"已保存到: {os.path.basename(save_path)}")

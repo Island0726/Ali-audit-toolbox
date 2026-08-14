@@ -106,7 +106,8 @@ def tag_tbd(data_files, acct_table_path, sector_name, project_period,
     # 定义后续处理必需的核心列：缺少则无法完成打标、统计等操作
     required_cols = [
         "会计科目代码", "项目描述", "公司描述", "明细代码", "受益部门代码", "日记帐行号",
-        "原币借项发生额", "原币贷项发生额", "本币借项发生额", "本币贷项发生额", "本币发生净额(借-贷)"
+        "原币借项发生额", "原币贷项发生额", "本币借项发生额", "本币贷项发生额", "本币发生净额(借-贷)",
+        "会计科目描述", "专账段描述", "期间",
     ]
     # 检查缺失列
     missing_cols = [col for col in required_cols if col not in merged_data.columns]
@@ -201,8 +202,8 @@ def tag_tbd(data_files, acct_table_path, sector_name, project_period,
     merged_data.loc[no_proof_cond, ["纳税申报表-期间费用表"]] = "二十五、其他"
     merged_data.loc[no_proof_cond, ["职工薪酬纳税调整明细表取数"]] = ""
     # 优先级4：租赁负债利息特殊处理
-    no_proof_cond = merged_data["会计科目描述"].eq("财务费用-非银行利息") & merged_data["项目描述"].eq("租赁项目-经营租赁负债利息")
-    merged_data.loc[no_proof_cond, ["财审附注披露口径"]] = "租赁负债利息"
+    interest_cond = merged_data["会计科目描述"].eq("财务费用-非银行利息") & merged_data["项目描述"].eq("租赁项目-经营租赁负债利息")
+    merged_data.loc[interest_cond, ["财审附注披露口径"]] = "租赁负债利息"
 
     # 8. 删除临时列："费用分类"仅用于中间计算，无需保留到最终结果
     merged_data = merged_data.drop(columns=["费用分类", "报表科目"], errors="ignore")  # errors="ignore"避免列不存在时报错
@@ -216,8 +217,12 @@ def tag_tbd(data_files, acct_table_path, sector_name, project_period,
         merged_data[col] = pd.to_numeric(merged_data[col].str.replace(r"[ ,]", "", regex=True), errors="coerce")
 
     # 字符串列：强制转为字符串，避免格式不一致
-    merged_data['会计科目代码'] = merged_data['会计科目代码'].astype(str)
-    merged_data['期间'] = merged_data['期间'].astype(str)
+    merged_data['会计科目代码'] = merged_data['会计科目代码'].fillna('').astype(str)
+    merged_data['期间'] = merged_data['期间'].fillna('').astype(str)
+    if '会计科目描述' in merged_data.columns:
+        merged_data['会计科目描述'] = merged_data['会计科目描述'].fillna('').astype(str)
+    if '专账段描述' in merged_data.columns:
+        merged_data['专账段描述'] = merged_data['专账段描述'].fillna('').astype(str)
 
     # 整数列：日记帐行号转为整数（支持NaN，用Int64类型）
     merged_data["日记帐行号"] = pd.to_numeric(merged_data["日记帐行号"], errors="coerce").astype("Int64")
@@ -309,7 +314,8 @@ def tag_tbd(data_files, acct_table_path, sector_name, project_period,
         output_税务四费表 = output_dir / f"{sector_name}_税务四费表_{project_period}.xlsx"  # 销售/管理/研发费用的税务口径统计
 
         # 保存完整打标数据（CSV格式，utf-8-sig编码支持中文，避免Excel打开乱码）
-        merged_data.to_csv(output_csv, index=False, encoding="utf-8-sig")
+        from core.utils import sanitize_csv_cells
+        sanitize_csv_cells(merged_data).to_csv(output_csv, index=False, encoding="utf-8-sig")
         # 保存分月分项损益表（Excel格式）
         pivot_df.to_excel(output_损益分月分项表, index=False)
         # 保存税务四费表（Excel格式）

@@ -344,7 +344,10 @@ class TBDMainWidget(QWidget):
         first = Path(self.file_list.item(0).text())
         sector = self.sector_name.text().strip()
         period = self.project_period.text().strip()
-        out = first.parent / f"处理后结果_{sector}_{period}"
+        from core.utils import safe_name
+        safe_sector = safe_name(sector)
+        safe_period = safe_name(period)
+        out = first.parent / f"处理后结果_{safe_sector}_{safe_period}"
         out.mkdir(parents=True, exist_ok=True)
         return out
 

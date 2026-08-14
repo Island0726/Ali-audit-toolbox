@@ -368,7 +368,10 @@ def populate_table(table, df, max_rows: int = 50, amount_col: str = ""):
             if pd.isna(val):
                 text = ""
             elif amount_col and col == amount_col:
-                text = f"{float(val):,.2f}"
+                try:
+                    text = f"{float(val):,.2f}"
+                except (ValueError, TypeError):
+                    text = str(val)
             else:
                 text = str(val)
             item = QTableWidgetItem(text)

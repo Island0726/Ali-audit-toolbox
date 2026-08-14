@@ -29,7 +29,8 @@ from core.tbd_merge_engine import TBDMergeEngine
 
 
 class _MergeBridge(QObject):
-    """后台线程合并，信号桥回主线程"""
+    """后台线程合并，信号桥回主线程（worker 线程不触碰 UI 控件）"""
+    log_line = Signal(str)
     done = Signal(object)
     failed = Signal(str)
 
@@ -44,7 +45,10 @@ class _MergeBridge(QObject):
 
     def _run(self):
         try:
-            result = self._engine.check_and_merge(self._files, log=self._log)
+            # worker 线程收集日志字符串，通过信号回主线程
+            def safe_log(msg):
+                self.log_line.emit(msg)
+            result = self._engine.check_and_merge(self._files, log=safe_log)
             self.done.emit(result)
         except Exception as e:
             self.failed.emit(str(e))
@@ -173,6 +177,7 @@ class TBDMergeTool(QWidget):
 
         # 用信号桥把结果带回主线程（弹窗必须在主线程）
         bridge = _MergeBridge(self._engine, self._tbd_files, self._append_log)
+        bridge.log_line.connect(self._append_log)
         bridge.done.connect(self._on_merge_done)
         bridge.failed.connect(self._on_merge_failed)
         bridge.start()

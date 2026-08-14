@@ -148,7 +148,8 @@ class TBDMergeEngine:
         ext = out.suffix.lower()
 
         if ext == ".csv":
-            result.merged_df.to_csv(out, index=False, encoding="utf-8-sig")
+            from core.utils import sanitize_csv_cells
+            sanitize_csv_cells(result.merged_df).to_csv(out, index=False, encoding="utf-8-sig")
         else:
             result.merged_df.to_excel(out, index=False)
         return out

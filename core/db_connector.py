@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 from dataclasses import dataclass
+from urllib.parse import quote_plus
 
 import pandas as pd
 from sqlalchemy import create_engine, inspect, text
@@ -27,8 +28,10 @@ class DBConnector:
 
     def engine(self):
         if self._engine is None:
+            user = quote_plus(self._cfg.user)
+            password = quote_plus(self._cfg.password)
             url = (
-                f"mysql+pymysql://{self._cfg.user}:{self._cfg.password}"
+                f"mysql+pymysql://{user}:{password}"
                 f"@{self._cfg.host}:{self._cfg.port}"
             )
             if self._cfg.database:
@@ -53,22 +56,9 @@ class DBConnector:
         except Exception:
             return []
 
-    def table_columns(self, table_name: str) -> list[str]:
-        """获取表的列名列表"""
-        try:
-            insp = inspect(self.engine())
-            cols = insp.get_columns(table_name)
-            return [c["name"] for c in cols]
-        except Exception:
-            return []
-
     def query(self, sql: str) -> pd.DataFrame:
         """执行 SQL 查询，返回 DataFrame"""
         return pd.read_sql(text(sql), self.engine())
-
-    def preview(self, table_name: str, limit: int = 5) -> pd.DataFrame:
-        """预览表前 N 行"""
-        return self.query(f"SELECT * FROM `{table_name}` LIMIT {limit}")
 
     def close(self) -> None:
         if self._engine:

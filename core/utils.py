@@ -129,3 +129,33 @@ def read_table_file(path: str, sheet: str | None = None, header_row: int = 0) ->
     df = df.dropna(how="all").dropna(axis=1, how="all")
     df.columns = [str(c).strip() for c in df.columns]
     return df
+
+
+def sanitize_csv_cells(df: pd.DataFrame) -> pd.DataFrame:
+    """CSV 公式注入防护：对以 = + @ 开头的非数值字符串加单引号前缀。
+
+    - 只处理字符串类型（不碰数值列）
+    - 不含 '-' 前缀，避免把负数转成文本
+    - 非数值的 =/+@ 开头字符串才消毒
+    """
+    def _fix(v):
+        if isinstance(v, str) and v.startswith(("=", "+", "@")):
+            return "'" + v
+        return v
+
+    out = df.copy()
+    for col in out.columns:
+        if out[col].dtype == object:  # 只处理字符串列
+            out[col] = out[col].map(_fix)
+    return out
+
+
+def safe_name(name: str, fallback: str = "unnamed") -> str:
+    """文件名/目录名消毒：移除跨平台非法字符。
+
+    替换 Windows 非法字符 / \\ : * ? " < > | 和空白。
+    """
+    import re as _re
+    cleaned = _re.sub(r'[\\/:*?"<>|\s]', "_", str(name))
+    cleaned = cleaned.strip("_")
+    return cleaned or fallback

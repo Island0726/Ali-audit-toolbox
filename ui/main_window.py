@@ -4,7 +4,7 @@ from __future__ import annotations
 import os
 from typing import TypedDict
 
-from PySide6.QtCore import QObject, QSize, Qt
+from PySide6.QtCore import QEvent, QObject, QSize, Qt
 from PySide6.QtGui import QDragEnterEvent, QDragMoveEvent, QDropEvent
 from PySide6.QtWidgets import (
     QComboBox,
@@ -38,14 +38,6 @@ class _ToolDef(TypedDict):
     name: str
     icon: str
     widget: type[QWidget] | None
-
-# 各工具支持的拖放文件类型
-TOOL_FILE_FILTERS = {
-    "RenameTool": (".pdf", ".docx", ".txt", ".xlsx", ".jpg", ".png", ""),
-    "LinkTool": (".xlsx", ".xlsm", ".xltx", ".xltm", ""),
-    "JournalTool": (".xlsx", ".xls", ".xlsm", ".csv", ""),
-    "BankflowTool": (".xlsx", ".xls", ".xlsm", ".csv", ""),
-}
 
 
 class MainWindow(QMainWindow):
@@ -252,7 +244,7 @@ class MainWindow(QMainWindow):
         if hasattr(w, "handle_dropped_file"):
             try:
                 w.handle_dropped_file(path)
-                self.status_bar.showMessage(f"已加载文件: {os.path.basename(path) if hasattr(os, 'path') else path}")
+                self.status_bar.showMessage(f"已加载文件: {os.path.basename(path)}")
             except Exception as e:
                 self.status_bar.showMessage(f"处理失败: {e}")
         else:
@@ -274,12 +266,16 @@ class MainWindow(QMainWindow):
 
 # ── 全局禁用 QComboBox 滚轮响应 ──
 
+class _ComboWheelBlocker(QObject):
+    """事件过滤器：QComboBox 收合状态下滚轮不改变选中项"""
+    def eventFilter(self, obj, event):
+        if isinstance(obj, QComboBox) and event.type() == QEvent.Type.Wheel:
+            if not obj.view().isVisible():
+                return True
+        return False
+
+
 def install_no_wheel_combos(app):
-    # 使用事件过滤器方案（兼容所有已创建的 QComboBox）
-    class Filter(QObject):
-        def eventFilter(self, obj, event):
-            if isinstance(obj, QComboBox) and event.type() == 31:
-                if not obj.view().isVisible():
-                    return True
-            return False
-    app.installEventFilter(Filter())
+    # 保存引用，防止被 GC 回收导致悬垂指针
+    app._combo_wheel_blocker = _ComboWheelBlocker()
+    app.installEventFilter(app._combo_wheel_blocker)

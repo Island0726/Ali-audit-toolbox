@@ -420,18 +420,15 @@ class JournalEngine:
         else:
             type_col = pd.Series(["记"] * len(df))
 
-        # 凭证编号：转 4 位字符串
+        # 凭证编号：纯数字补零，混合格式保留原文（避免 A-01/B-01 被剔成 01 撞号）
         voucher_nos = df[mapping.voucher_no].astype(str).str.strip()
-        # 移除可能的前缀空格或非数字字符
-        voucher_nos_clean = voucher_nos.str.replace(r"\D", "", regex=True)
 
         def pad4(s):
-            try:
+            if s.isdigit():
                 return f"{int(s):04d}"
-            except Exception:
-                return s
+            return s  # 非纯数字（如 A-01）保留原文
 
-        padded = voucher_nos_clean.apply(pad4)
+        padded = voucher_nos.apply(pad4)
 
         return year_str + "-" + month_str + "-" + type_col + "-" + padded
 
