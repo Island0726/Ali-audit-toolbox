@@ -14,6 +14,17 @@ class TaggerError(Exception):
     """业务校验/处理错误，message 为中文，可直接展示给用户。"""
 
 
+# 税务四费口径：销售/管理/研发/财务费用
+FOUR_FEES = ["销售费用", "管理费用", "研发费用", "财务费用"]
+
+
+def filter_four_fees(df: pd.DataFrame) -> pd.DataFrame:
+    """筛选税务四费表数据：BS/PL = PL 且 打标 ∈ 四费口径。"""
+    return df[
+        (df["BS/PL"] == "PL") & df["打标"].isin(FOUR_FEES)
+    ].copy()
+
+
 def tag_tbd(data_files, acct_table_path, sector_name, project_period,
             output_dir, log=None, progress=None, stop_event=None):
     """
@@ -245,9 +256,8 @@ def tag_tbd(data_files, acct_table_path, sector_name, project_period,
     progress(80, "正在生成税务四费表...")
 
     # ---------------------- 生成税务四费表（按税务口径统计销售/管理/研发费用） ----------------------
-    # 1. 筛选四费数据：打标为销售费用、管理费用、研发费用
-    FOUR_FEES = ["销售费用", "管理费用", "研发费用", "财务费用"]
-    df_四费 = merged_data[merged_data['打标'].isin(FOUR_FEES)].copy()
+    # 1. 筛选四费数据：BS/PL=PL 且 打标为销售/管理/研发/财务费用
+    df_四费 = filter_four_fees(merged_data)
 
     # 2. 定义行维度字段（7个字段唯一组合，避免重复行）
     row_fields = [
