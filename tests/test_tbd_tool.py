@@ -99,3 +99,27 @@ class TestTaxFeeReport:
         letter = get_column_letter(idx + 1)
         assert str(ws[f"{letter}2"].value).startswith("=")
         wb.close()
+
+
+class TestTBDConfigLastDir:
+    """配比表打开目录记忆"""
+
+    def test_remember_and_get_last_dir(self, tmp_path, monkeypatch):
+        import json
+        from pathlib import Path
+        import core.tbd_config as cfg
+
+        # 把记忆根目录指到临时目录，避免污染真实用户目录
+        fake_root = tmp_path / "memory"
+        monkeypatch.setattr(cfg, "_MEMORY_ROOT", fake_root)
+
+        # 无记忆时返回空串
+        assert cfg.get_last_dir("acct") == ""
+        # 记忆后取回
+        cfg.remember_last_dir("acct", "/Users/me/桌面/项目A")
+        assert cfg.get_last_dir("acct") == "/Users/me/桌面/项目A"
+        # 不同类型的记忆互不影响
+        assert cfg.get_last_dir("index") == ""
+        cfg.remember_last_dir("index", "/Users/me/Documents")
+        assert cfg.get_last_dir("index") == "/Users/me/Documents"
+        assert cfg.get_last_dir("acct") == "/Users/me/桌面/项目A"

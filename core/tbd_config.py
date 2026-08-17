@@ -75,3 +75,17 @@ def clear_remembered(kind: str) -> None:
     cfg = _load_config()
     cfg.pop(kind, None)
     _save_config(cfg)
+
+
+def remember_last_dir(kind: str, directory: str) -> None:
+    """记住某类配比表上次打开的目录（用于下次打开对话框定位）。"""
+    cfg = _load_config()
+    cfg.setdefault(kind, {})["last_dir"] = str(directory)
+    _save_config(cfg)
+
+
+def get_last_dir(kind: str) -> str:
+    """取回上次打开的目录；无记忆返回空串。"""
+    cfg = _load_config()
+    rec = cfg.get(kind) or {}
+    return str(rec.get("last_dir", ""))

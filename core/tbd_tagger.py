@@ -9,6 +9,8 @@ import numpy as np
 import pandas as pd
 from openpyxl import load_workbook
 
+from core.utils import detect_tbd_header_row
+
 
 class TaggerError(Exception):
     """业务校验/处理错误，message 为中文，可直接展示给用户。"""
@@ -180,10 +182,11 @@ def tag_tbd(data_files, acct_table_path, sector_name, project_period,
         if stop_event.is_set():
             raise TaggerError("用户已请求停止，终止处理")
         try:
-            # 读取文件：跳过前2行（原文件前两行是表头说明，第3行才是列名）
+            # 自动识别表头行（原文件表头可能在第一行或第三行等，不固定）
+            header_row = detect_tbd_header_row(file)
             df = pd.read_excel(
                 file,
-                skiprows=2,  # 从第3行开始读取（索引从0开始，skiprows=2即跳过0、1行）
+                header=header_row,  # 0-based 行号：0=第1行，2=第3行
                 dtype=str,  # 先统一按字符串读取，避免数值列提前转换导致格式问题
                 parse_dates=False,  # 不自动解析日期（避免"期间"列被误判为日期）
                 engine="openpyxl"  # 读取.xlsx文件的专用引擎，兼容性更好

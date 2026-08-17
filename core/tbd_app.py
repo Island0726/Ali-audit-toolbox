@@ -246,10 +246,14 @@ class TBDMainWidget(QWidget):
 
     def _browse_ratio(self, kind):
         from PySide6.QtWidgets import QFileDialog
+        from core.tbd_config import get_last_dir, remember_last_dir
+        # 用上次打开的目录作为起始位置；无记忆则从空（系统默认）开始
+        start_dir = get_last_dir(kind) or ""
         path, _ = QFileDialog.getOpenFileName(
-            self, f"选择{KIND_LABELS[kind]}", "",
+            self, f"选择{KIND_LABELS[kind]}", start_dir,
             "Excel 文件 (*.xlsx *.xlsm);;所有文件 (*)")
         if path:
+            remember_last_dir(kind, str(Path(path).parent))
             self._load_ratio_file(kind, Path(path))
 
     def _on_upload_drag_enter(self, event, kind):

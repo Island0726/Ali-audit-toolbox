@@ -16,6 +16,8 @@ from pathlib import Path
 
 import pandas as pd
 
+from core.utils import detect_tbd_header_row
+
 # 单据编号候选列（按优先级）
 DOC_NO_CANDIDATES = ["单据编号", "凭证编号", "单据号", "凭证号", "日记帐行号"]
 
@@ -23,7 +25,11 @@ EXCEL_EXTS = {".xlsx", ".xlsm", ".xls", ".xltx"}
 
 
 def read_tbd_file(file_path: str) -> pd.DataFrame:
-    """读取 TBD 文件，支持 xlsx/xlsm/csv"""
+    """读取 TBD 文件，支持 xlsx/xlsm/csv
+
+    Excel：自动识别表头行（可能在第一行或第三行等，不固定）。
+    CSV：第一行即表头。
+    """
     ext = os.path.splitext(file_path)[1].lower()
     if ext == ".csv":
         for enc in ["utf-8-sig", "utf-8", "gbk", "gb18030"]:
@@ -32,8 +38,9 @@ def read_tbd_file(file_path: str) -> pd.DataFrame:
             except UnicodeDecodeError:
                 continue
         return pd.read_csv(file_path, dtype=str)
-    # Excel
-    return pd.read_excel(file_path, dtype=str)
+    # Excel：自动识别表头行
+    header_row = detect_tbd_header_row(file_path)
+    return pd.read_excel(file_path, dtype=str, header=header_row)
 
 
 @dataclass

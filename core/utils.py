@@ -46,6 +46,52 @@ def smart_header_row(file_path: str, max_check: int = 15,
     return best_row if best_score > 0 else 0
 
 
+# TBD 表头识别阈值：表头约 52 列，非空 ≥ 30 视为候选表头行
+_HEADER_MIN_COLS = 30
+_HEADER_MIN_KEYWORDS = 3
+
+
+def detect_tbd_header_row(file_path: str, max_check: int = 10,
+                          sheet_name: str | int | None = None) -> int:
+    """自动识别 TBD 表头行（0-based）。
+
+    策略：读前 max_check 行原始数据，返回**第一个**满足
+    「非空单元格 ≥ 30 且 关键词命中 ≥ 3」的行号。
+    - 前置标题行非空极少（通常 1 个），表头行突然跳增到 52 列左右
+    - 取第一个而非最高分：数据行虽也 52 列，但排在表头之后
+    - 找不到时退化为 smart_header_row 关键词打分；仍失败返回 0（原行为）
+    """
+    ext = os.path.splitext(file_path)[1].lower()
+    if ext == ".csv":
+        return 0  # CSV 无前置标题行，第一行即表头
+
+    try:
+        raw = _read_raw(file_path, header=None, sheet_name=sheet_name)
+    except Exception:
+        return 0
+
+    if raw.empty or len(raw.columns) < 2:
+        return 0
+
+    for i in range(min(len(raw), max_check)):
+        non_empty = 0
+        kw_score = 0
+        for c in raw.iloc[i]:
+            if pd.isna(c):
+                continue
+            s = str(c).strip()
+            if not s:
+                continue
+            non_empty += 1
+            if any(kw in s for kw in HEADER_KEYWORDS):
+                kw_score += 1
+        if non_empty >= _HEADER_MIN_COLS and kw_score >= _HEADER_MIN_KEYWORDS:
+            return i
+
+    # 兜底：关键词打分
+    return smart_header_row(file_path, max_check=max_check, sheet_name=sheet_name)
+
+
 def list_excel_sheets(file_path: str) -> list[str]:
     """获取 Excel 文件中所有工作表名。CSV 文件返回空列表"""
     ext = os.path.splitext(file_path)[1].lower()
