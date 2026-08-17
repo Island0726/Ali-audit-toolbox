@@ -57,3 +57,45 @@ class TestFourFeesFilter:
         # BS/营业成本/上年PL 均被排除
         assert (out["BS/PL"] == "PL").all()
         assert set(out["打标"]) == {"销售费用", "管理费用", "研发费用", "财务费用"}
+
+
+class TestTaxFeeReport:
+    """税务四费表公共函数 build_tax_fee_report / save_tax_fee_report"""
+
+    def _make_df(self):
+        import pandas as pd
+        return pd.DataFrame([
+            ["PL", "销售费用", "无据支出", 100, "甲公司", "C01", "6601", "费用-销售", "A", "B", "C"],
+            ["PL", "管理费用", "", 50, "甲公司", "C01", "6602", "费用-管理", "A", "B", "C"],
+            ["BS", "销售费用", "", 999, "甲公司", "C01", "6601", "费用-销售", "A", "B", "C"],
+            ["PL", "营业成本", "", 999, "甲公司", "C01", "6401", "成本", "A", "B", "C"],
+        ], columns=["BS/PL", "打标", "专账段描述", "本币发生净额(借-贷)",
+                    "法人公司名称", "公司代码", "会计科目代码", "会计科目描述",
+                    "财审附注披露口径", "纳税申报表-期间费用表", "职工薪酬纳税调整明细表取数"])
+
+    def test_build_filters_and_subtotals(self):
+        from core.tbd_tagger import build_tax_fee_report
+        pivot = build_tax_fee_report(self._make_df())
+        # BS 行与营业成本被排除，剩 2 行
+        assert len(pivot) == 2
+        assert pivot["销售费用_小计"].sum() == 100
+        assert pivot["管理费用_小计"].sum() == 50
+        # 固定列序完整
+        for c in ("销售费用_小计", "销售费用_无据支出", "管理费用_审定数",
+                  "研发费用_调整数", "财务费用_审定数"):
+            assert c in pivot.columns
+
+    def test_save_writes_formula(self, tmp_path):
+        from core.tbd_tagger import build_tax_fee_report, save_tax_fee_report
+        from openpyxl import load_workbook
+        from openpyxl.utils import get_column_letter
+        pivot = build_tax_fee_report(self._make_df())
+        out = tmp_path / "四费表.xlsx"
+        save_tax_fee_report(pivot, out)
+        wb = load_workbook(out)
+        ws = wb.active
+        headers = [c.value for c in ws[1]]
+        idx = headers.index("销售费用_审定数")
+        letter = get_column_letter(idx + 1)
+        assert str(ws[f"{letter}2"].value).startswith("=")
+        wb.close()

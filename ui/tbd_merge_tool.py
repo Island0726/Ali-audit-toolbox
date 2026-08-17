@@ -104,8 +104,12 @@ class TBDMergeTool(QWidget):
         self.btn_save_merged = QPushButton("💾 保存汇总文件")
         self.btn_save_merged.setEnabled(False)
         self.btn_save_merged.clicked.connect(self._on_save_merged)
+        self.btn_export_tax = QPushButton("📊 导出税务四费表")
+        self.btn_export_tax.setEnabled(False)
+        self.btn_export_tax.clicked.connect(self._on_export_tax_fee)
         btn_layout.addWidget(self.btn_check)
         btn_layout.addWidget(self.btn_save_merged)
+        btn_layout.addWidget(self.btn_export_tax)
         btn_layout.addStretch()
         layout.addWidget(btn_box)
 
@@ -169,6 +173,7 @@ class TBDMergeTool(QWidget):
             return
         self.btn_check.setEnabled(False)
         self.btn_save_merged.setEnabled(False)
+        self.btn_export_tax.setEnabled(False)
         self._result = None
         self.log_text.clear()
         self._append_log("正在检查并合并...")
@@ -213,19 +218,54 @@ class TBDMergeTool(QWidget):
                 self._append_log("[❌] 用户取消合并")
                 self._result = None
                 self.btn_save_merged.setEnabled(False)
+                self.btn_export_tax.setEnabled(False)
                 self.status_message.emit("已取消合并")
                 return
 
         self.btn_save_merged.setEnabled(True)
+        self.btn_export_tax.setEnabled(True)
         self.status_message.emit(f"合并完成: {result.total_rows} 行")
 
     def _on_merge_failed(self, msg):
         self.progress.setVisible(False)
         self.btn_check.setEnabled(True)
         self.btn_save_merged.setEnabled(False)
+        self.btn_export_tax.setEnabled(False)
         self._append_log(f"[❌] {msg}")
         QMessageBox.critical(self, "错误", msg)
         self.status_message.emit("合并失败")
+
+    def _on_export_tax_fee(self):
+        """从汇总后数据生成税务四费表（复用 tag_tbd 的公共函数）"""
+        if self._result is None or self._result.merged_df is None:
+            QMessageBox.warning(self, "提示", "请先执行检查并合并")
+            return
+
+        df = self._result.merged_df
+        # 校验必需列：打标、BS/PL、本币发生净额(借-贷)
+        missing = [c for c in ("打标", "BS/PL", "本币发生净额(借-贷)") if c not in df.columns]
+        if missing:
+            QMessageBox.warning(self, "提示", f"汇总数据缺少必需列 {missing}，无法生成税务四费表\n（请确认 TBD 文件已打标）")
+            return
+
+        path, _ = QFileDialog.getSaveFileName(
+            self, "保存税务四费表", "税务四费表.xlsx", "Excel 文件 (*.xlsx)")
+        if not path:
+            return
+        if not os.path.splitext(path)[1]:
+            path += ".xlsx"
+
+        try:
+            from core.tbd_tagger import build_tax_fee_report, save_tax_fee_report
+            pivot = build_tax_fee_report(df)
+            if pivot.empty:
+                QMessageBox.warning(self, "提示", "筛选后无数据（无 BS/PL=PL 且打标∈四费的行）")
+                return
+            save_tax_fee_report(pivot, path, log=self._append_log)
+            self._append_log(f"[✅] 税务四费表已保存: {path}")
+            QMessageBox.information(self, "完成", f"税务四费表已保存:\n{path}")
+        except Exception as e:
+            QMessageBox.critical(self, "错误", f"生成税务四费表失败:\n{e}")
 
     def _on_save_merged(self):
         if self._result is None or self._result.merged_df is None:

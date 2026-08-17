@@ -25,6 +25,97 @@ def filter_four_fees(df: pd.DataFrame) -> pd.DataFrame:
     ].copy()
 
 
+# 税务四费表行维度字段（7 个字段唯一组合，避免重复行）
+TAX_FEE_ROW_FIELDS = [
+    "法人公司名称", "公司代码", "会计科目代码", "会计科目描述",
+    "财审附注披露口径", "纳税申报表-期间费用表", "职工薪酬纳税调整明细表取数",
+]
+
+# 税务四费表列顺序（每个费用类型 4 列）
+TAX_FEE_COL_ORDER = [
+    "销售费用_小计", "销售费用_无据支出", "销售费用_调整数", "销售费用_审定数",
+    "管理费用_小计", "管理费用_无据支出", "管理费用_调整数", "管理费用_审定数",
+    "研发费用_小计", "研发费用_无据支出", "研发费用_调整数", "研发费用_审定数",
+    "财务费用_小计", "财务费用_无据支出", "财务费用_调整数", "财务费用_审定数",
+]
+
+
+def build_tax_fee_report(df: pd.DataFrame) -> pd.DataFrame:
+    """从打标后数据生成税务四费表透视 DataFrame（筛选+透视+小计+列序）。
+
+    输入需含：打标、BS/PL、本币发生净额(借-贷)、专账段描述及行维度字段。
+    """
+    df_四费 = filter_four_fees(df)
+
+    # 行维度字段：缺失则补空列，NaN 填 ""
+    for field in TAX_FEE_ROW_FIELDS:
+        if field not in df_四费.columns:
+            df_四费[field] = ""
+        else:
+            df_四费[field] = df_四费[field].fillna("")
+
+    # 透视表：行=7字段，列=打标×专账段描述，值=本币发生净额
+    pivot = df_四费.pivot_table(
+        values="本币发生净额(借-贷)",
+        index=TAX_FEE_ROW_FIELDS,
+        columns=["打标", "专账段描述"],
+        aggfunc="sum",
+        fill_value=0,
+    )
+
+    # 小计：每个四费分类下所有专账段描述之和
+    for mark in pivot.columns.levels[0]:
+        mark_cols = pivot.columns[pivot.columns.get_level_values(0) == mark]
+        pivot[(mark, "小计")] = pivot[mark_cols].sum(axis=1)
+
+    # 合计：所有分类总合计
+    pivot["合计"] = pivot.sum(axis=1)
+    pivot.reset_index(inplace=True)
+
+    # 列名扁平化："销售费用_无据支出"
+    pivot.columns = ["_".join(map(str, col)).strip("_") for col in pivot.columns]
+
+    # 删除 "_默认值" 列（专账段描述为空的透视列）
+    pivot = pivot.drop(columns=[c for c in pivot.columns if "_默认值" in c], errors="ignore")
+
+    # 固定列序：不存在的列补空
+    for col in TAX_FEE_COL_ORDER:
+        if col not in pivot.columns:
+            pivot[col] = ""
+    pivot = pivot[TAX_FEE_ROW_FIELDS + TAX_FEE_COL_ORDER]
+    return pivot
+
+
+def save_tax_fee_report(pivot_df: pd.DataFrame, output_path, log=None) -> Path:
+    """保存税务四费表 xlsx，并为审定数列写入公式：审定数 = 小计 + 调整数。"""
+    log = log or (lambda msg: None)
+    out = Path(output_path)
+    out.parent.mkdir(parents=True, exist_ok=True)
+    pivot_df.to_excel(out, index=False, engine="openpyxl")
+
+    wb = load_workbook(out)
+    ws = wb.active
+    col_index_map = {cell.value: cell.column_letter for cell in ws[1]}
+
+    for fee in FOUR_FEES:
+        subtotal_col = f"{fee}_小计"
+        adjust_col = f"{fee}_调整数"
+        approved_col = f"{fee}_审定数"
+        if subtotal_col not in col_index_map or adjust_col not in col_index_map or approved_col not in col_index_map:
+            log(f"[警告] {fee}的必要列不完整，跳过公式设置")
+            continue
+        subtotal_letter = col_index_map[subtotal_col]
+        adjust_letter = col_index_map[adjust_col]
+        approved_letter = col_index_map[approved_col]
+        for row in range(2, ws.max_row + 1):
+            ws[f"{approved_letter}{row}"].value = f"={subtotal_letter}{row}+{adjust_letter}{row}"
+
+    wb.save(out)
+    wb.close()
+    log(f"[完成] 税务四费表（含公式）：{out}")
+    return out
+
+
 def tag_tbd(data_files, acct_table_path, sector_name, project_period,
             output_dir, log=None, progress=None, stop_event=None):
     """
@@ -256,63 +347,8 @@ def tag_tbd(data_files, acct_table_path, sector_name, project_period,
     progress(80, "正在生成税务四费表...")
 
     # ---------------------- 生成税务四费表（按税务口径统计销售/管理/研发费用） ----------------------
-    # 1. 筛选四费数据：BS/PL=PL 且 打标为销售/管理/研发/财务费用
-    df_四费 = filter_four_fees(merged_data)
-
-    # 2. 定义行维度字段（7个字段唯一组合，避免重复行）
-    row_fields = [
-        "法人公司名称", "公司代码", "会计科目代码", "会计科目描述",
-        "财审附注披露口径", "纳税申报表-期间费用表", "职工薪酬纳税调整明细表取数"
-    ]
-    # 填充空值：确保所有行字段存在，NaN转为空字符串（避免透视表出现NaN行）
-    for field in row_fields:
-        if field not in df_四费.columns:
-            df_四费[field] = ""  # 字段不存在则新增空列
-        else:
-            df_四费[field] = df_四费[field].fillna("")  # 字段存在则填充NaN为空格
-
-    # 3. 透视表统计：按7个字段分组，按打标+专账段描述列展示净额合计
-    pivot_四费 = df_四费.pivot_table(
-        values='本币发生净额(借-贷)',
-        index=row_fields,  # 行：7个字段唯一组合（自动去重）
-        columns=['打标', '专账段描述'],  # 列：第一层四费分类，第二层专账段描述
-        aggfunc='sum',  # 聚合方式：求和
-        fill_value=0  # 空缺值填0（避免报表中出现空白）
-    )
-
-    # 4. 新增小计列：每个四费分类下所有专账段描述的合计
-    unique_marks = pivot_四费.columns.levels[0]  # 获取所有四费分类（打标字段的唯一值）
-    for mark in unique_marks:
-        mark_cols = pivot_四费.columns[pivot_四费.columns.get_level_values(0) == mark]  # 该分类下的所有列
-        pivot_四费[(mark, '小计')] = pivot_四费[mark_cols].sum(axis=1)  # 计算该分类的小计
-
-    # 5. 新增合计列：所有四费分类的总合计
-    pivot_四费['合计'] = pivot_四费.sum(axis=1)
-    pivot_四费.reset_index(inplace=True)  # 重置索引，行维度字段转为普通列
-
-    # 6. 列名扁平化：多层列名用下划线连接（如"销售费用_无据支出"），便于Excel查看
-    pivot_四费.columns = ['_'.join(map(str, col)).strip('_') for col in pivot_四费.columns]
-
-    # ========== 删除“_默认值”列 + 重排列顺序 ==========
-    # 6.1 删除所有“_默认值”结尾的列
-    cols_to_remove = [col for col in pivot_四费.columns if "_默认值" in col]
-    pivot_四费 = pivot_四费.drop(columns=cols_to_remove, errors="ignore")  # errors="ignore"避免列不存在时报错
-
-    # 6.2 定义新的列顺序（按需求排列）
-    new_col_order = [
-        "销售费用_小计", "销售费用_无据支出", "销售费用_调整数", "销售费用_审定数",
-        "管理费用_小计", "管理费用_无据支出", "管理费用_调整数", "管理费用_审定数",
-        "研发费用_小计", "研发费用_无据支出", "研发费用_调整数", "研发费用_审定数",
-        "财务费用_小计", "财务费用_无据支出", "财务费用_调整数", "财务费用_审定数"
-    ]
-    # 6.3 检查并创建不存在的列（避免KeyError）
-    for col in new_col_order:
-        if col not in pivot_四费.columns:
-            pivot_四费[col] = ""  # 不存在的列用空值填充
-
-    # 6.4 最终列顺序：行字段 + 目标列（确保顺序正确）
-    final_cols = row_fields + new_col_order
-    pivot_四费 = pivot_四费[final_cols]  # 按顺序排列
+    # 复用公共函数：筛选（BS/PL=PL 且 打标∈四费）+ 透视 + 小计 + 固定列序
+    pivot_四费 = build_tax_fee_report(merged_data)
 
     progress(90, "正在保存结果文件...")
 
@@ -328,48 +364,11 @@ def tag_tbd(data_files, acct_table_path, sector_name, project_period,
         sanitize_csv_cells(merged_data).to_csv(output_csv, index=False, encoding="utf-8-sig")
         # 保存分月分项损益表（Excel格式）
         pivot_df.to_excel(output_损益分月分项表, index=False)
-        # 保存税务四费表（Excel格式）
-        pivot_四费.to_excel(output_税务四费表, index=False, engine='openpyxl')
-        # 2. 用openpyxl加载文件，准备设置公式
-        wb = load_workbook(output_税务四费表)
-        ws = wb.active  # 获取当前工作表
-
-        # 3. 找到各列对应的Excel列索引（如：A=1, B=2, ...）
-        # 先获取表头行（第1行）的列名与列索引映射
-        col_index_map = {cell.value: cell.column_letter for cell in ws[1]}
-
-        # 4. 定义需要设置公式的费用类型（循环处理每个费用）
-        fee_types = ["销售费用", "管理费用", "研发费用", "财务费用"]
-        for fee in fee_types:
-            # 拼接各列名
-            subtotal_col = f"{fee}_小计"
-            adjust_col = f"{fee}_调整数"
-            approved_col = f"{fee}_审定数"
-
-            # 检查列是否存在（避免KeyError）
-            if subtotal_col not in col_index_map or adjust_col not in col_index_map or approved_col not in col_index_map:
-                log(f"[警告] {fee}的必要列不完整，跳过公式设置")
-                continue
-
-            # 获取列字母（如：销售费用_小计在D列 → "D"）
-            subtotal_letter = col_index_map[subtotal_col]
-            adjust_letter = col_index_map[adjust_col]
-            approved_letter = col_index_map[approved_col]
-
-            # 5. 为每一行设置公式：审定数 = 小计 + 调整数（从第2行开始，到最后一行）
-            max_row = ws.max_row  # 数据总行数（含表头）
-            for row in range(2, max_row + 1):  # 第1行是表头，从第2行开始
-                # 公式格式：=D2+F2（假设小计在D列，调整数在F列，当前行是2）
-                formula = f"={subtotal_letter}{row}+{adjust_letter}{row}"
-                ws[f"{approved_letter}{row}"].value = formula  # 设置公式
-
-        # 6. 保存修改（包含公式）
-        wb.save(output_税务四费表)
-        wb.close()
+        # 保存税务四费表（Excel格式，含审定数公式）
+        save_tax_fee_report(pivot_四费, output_税务四费表, log=log)
 
         log(f"[完成] 打标数据：{output_csv}")
         log(f"[完成] 分月分项损益表：{output_损益分月分项表}")
-        log(f"[完成] 税务四费表（含公式）：{output_税务四费表}")
     except Exception as e:
         raise TaggerError(f"保存文件失败：{e}，请检查文件是否被占用或路径是否存在") from e
 
