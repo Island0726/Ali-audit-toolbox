@@ -300,3 +300,44 @@ class TestOutputNaming:
         res = tag_tbd([tbd], acct, "测试行业", "202513-4", out, standard="旧制度")
         names = sorted(p.name for p in out.iterdir())
         assert any(n.startswith("旧制度_测试行业_打标后TBD_202513-4") for n in names)
+
+
+class TestTaggedXlsxTextFormat:
+    """打标后TBD xlsx 的代码列必须保持文本格式"""
+
+    def test_code_cols_are_text_format(self, tmp_path):
+        import pandas as pd
+        from openpyxl import load_workbook
+        from core.tbd_tagger import save_tagged_xlsx, TEXT_CODE_COLS
+
+        df = pd.DataFrame({
+            "会计科目代码": ["00123", "6041010000"],
+            "受益部门代码": ["001", "DEPT1"],
+            "金额": [100.5, -3.14],  # 非代码列保持数值
+        })
+        out = tmp_path / "打标后TBD.xlsx"
+        save_tagged_xlsx(df, out)
+
+        wb = load_workbook(out)
+        ws = wb.active
+        header = {c.value: idx for idx, c in enumerate(ws[1], start=1)}
+        # 代码列：文本格式 + 前导零保留
+        for col in ("会计科目代码", "受益部门代码"):
+            idx = header[col]
+            cell = ws.cell(row=2, column=idx)
+            assert cell.number_format == "@", f"{col} 应为文本格式"
+            assert cell.value == "00123" or cell.value == "001"
+        # 非代码列：保留数值
+        amt_idx = header["金额"]
+        assert ws.cell(row=2, column=amt_idx).value == 100.5
+        wb.close()
+        assert "会计科目代码" in TEXT_CODE_COLS
+
+    def test_all_required_code_cols_covered(self):
+        """11 个指定代码列都在 TEXT_CODE_COLS 中"""
+        from core.tbd_tagger import TEXT_CODE_COLS
+        required = [
+            "预算部门代码", "受益部门代码", "区域代码", "会计科目代码", "明细代码",
+            "往来代码", "项目代码", "产品代码", "行业代码", "专账段代码", "备用2代码",
+        ]
+        assert set(required) <= set(TEXT_CODE_COLS)

@@ -27,6 +27,40 @@ def filter_four_fees(df: pd.DataFrame) -> pd.DataFrame:
     ].copy()
 
 
+# 打标后TBD 中必须保证文本格式的代码列（避免 Excel 打开时被转成数值、丢失前导零）
+TEXT_CODE_COLS = [
+    "预算部门代码", "受益部门代码", "区域代码", "会计科目代码", "明细代码",
+    "往来代码", "项目代码", "产品代码", "行业代码", "专账段代码", "备用2代码",
+]
+
+
+def save_tagged_xlsx(df: pd.DataFrame, output_path, log=None) -> Path:
+    """保存打标后TBD 为 xlsx，代码列强制文本格式（number_format='@'）。
+
+    保证 Excel 打开时：前导零不丢、长数字不变科学计数法。
+    """
+    log = log or (lambda msg: None)
+    out = Path(output_path)
+    out.parent.mkdir(parents=True, exist_ok=True)
+    # 先确保代码列是字符串（NaN 填空），避免写入后变数值
+    df_out = df.copy()
+    for col in TEXT_CODE_COLS:
+        if col in df_out.columns:
+            df_out[col] = df_out[col].fillna("").astype(str)
+    with pd.ExcelWriter(out, engine="openpyxl") as writer:
+        df_out.to_excel(writer, index=False)
+        ws = writer.sheets["Sheet1"]
+        header = {c.value: idx for idx, c in enumerate(ws[1], start=1)}
+        for col in TEXT_CODE_COLS:
+            idx = header.get(col)
+            if idx is None:
+                continue
+            for row in range(2, ws.max_row + 1):
+                ws.cell(row=row, column=idx).number_format = "@"
+    log(f"[完成] 打标后TBD（文本格式）：{out}")
+    return out
+
+
 # 税务四费表行维度字段（7 个字段唯一组合，避免重复行）
 TAX_FEE_ROW_FIELDS = [
     "法人公司名称", "公司代码", "会计科目代码", "会计科目描述",
@@ -384,6 +418,8 @@ def tag_tbd(data_files, acct_table_path, sector_name, project_period,
         # 保存完整打标数据（CSV格式，utf-8-sig编码支持中文，避免Excel打开乱码）
         from core.utils import sanitize_csv_cells
         sanitize_csv_cells(merged_data).to_csv(output_csv, index=False, encoding="utf-8-sig")
+        # 同时导出 xlsx（代码列强制文本格式，保证前导零/长数字不丢失）
+        output_xlsx = save_tagged_xlsx(merged_data, output_dir / f"{prefix}_打标后TBD_{project_period}.xlsx", log=log)
         # 保存分月分项损益表（Excel格式）
         pivot_df.to_excel(output_损益分月分项表, index=False)
         # 保存税务四费表（Excel格式，含审定数公式）
@@ -397,6 +433,7 @@ def tag_tbd(data_files, acct_table_path, sector_name, project_period,
     progress(100, "打标处理完成！")
     return {
         "tagged_csv": output_csv,
+        "tagged_xlsx": output_xlsx,
         "pl_report": output_损益分月分项表,
         "tax_fee_report": output_税务四费表,
     }
