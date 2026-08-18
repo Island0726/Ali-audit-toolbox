@@ -6,7 +6,7 @@ TBD 四费表打标工具 - 桌面应用（v0.0.2, PySide6）
 功能：
   1. 上传 TBD 原始数据（xlsx，选文件夹或逐个添加）
   2. 上传/拖拽两张配比表（科目代码汇总表、法人公司名称索引表），支持"沿用上次"
-  3. 输入行业名称、项目周期；可选按法人公司拆分
+  3. 输入板块名称、TBD期间，选择报表科目口径；可选按法人公司拆分
   4. 输出：打标后TBD、分月分项损益表、税务四费表（含公式）→ 处理后结果_行业_周期/
 
 核心逻辑在 core/（tagger.py / splitter.py / config.py），零界面依赖。
@@ -111,14 +111,14 @@ class TBDMainWidget(QWidget):
         info_box = QGroupBox("① 基本信息")
         info_layout = QHBoxLayout(info_box)
         info_layout.setContentsMargins(12, 10, 12, 10)
-        info_layout.addWidget(QLabel("行业名称："))
-        info_layout.addWidget(self.sector_name, 1)
-        info_layout.addSpacing(16)
-        info_layout.addWidget(QLabel("项目周期（如 202513-4）："))
-        info_layout.addWidget(self.project_period, 1)
-        info_layout.addSpacing(16)
         info_layout.addWidget(QLabel("报表科目口径："))
         info_layout.addWidget(self.standard_combo)
+        info_layout.addSpacing(16)
+        info_layout.addWidget(QLabel("板块名称："))
+        info_layout.addWidget(self.sector_name, 1)
+        info_layout.addSpacing(16)
+        info_layout.addWidget(QLabel("TBD期间（如 202513-4）："))
+        info_layout.addWidget(self.project_period, 1)
         outer.addWidget(info_box)
 
         # ---- ② TBD 原始数据 ----
@@ -184,7 +184,7 @@ class TBDMainWidget(QWidget):
         opt_layout = QVBoxLayout(opt_box)
         opt_layout.setContentsMargins(12, 10, 12, 10)
         opt_layout.addWidget(self.split_check)
-        note = QLabel("结果自动保存到：数据所在文件夹 / 处理后结果_行业名称_项目周期 /")
+        note = QLabel("结果自动保存到：数据所在文件夹 / 处理后结果_板块名称_TBD期间 /")
         note.setStyleSheet("color: #666;")
         opt_layout.addWidget(note)
         outer.addWidget(opt_box)
@@ -341,9 +341,9 @@ class TBDMainWidget(QWidget):
         if self.file_list.count() == 0:
             errors.append("请先选择 TBD 数据文件（选择文件夹或逐个添加）")
         if not self.sector_name.text().strip():
-            errors.append("请输入行业名称")
+            errors.append("请输入板块名称")
         if not self.project_period.text().strip():
-            errors.append("请输入项目周期")
+            errors.append("请输入TBD期间")
         if self._get_table_path("acct") is None:
             errors.append("请上传科目代码汇总表（或勾选沿用上次）")
         if self.split_check.isChecked() and self._get_table_path("index") is None:
