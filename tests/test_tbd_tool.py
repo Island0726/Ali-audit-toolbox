@@ -123,3 +123,109 @@ class TestTBDConfigLastDir:
         cfg.remember_last_dir("index", "/Users/me/Documents")
         assert cfg.get_last_dir("index") == "/Users/me/Documents"
         assert cfg.get_last_dir("acct") == "/Users/me/桌面/项目A"
+
+
+class TestAccountingStandard:
+    """报表科目口径（新准则/旧制度）选择"""
+
+    def _make_acct_table(self, tmp_path):
+        """构造科目代码汇总表：含新准则/旧制度两列 + 旧格式表场景"""
+        import pandas as pd
+        from openpyxl import Workbook
+        path = tmp_path / "科目代码汇总.xlsx"
+        wb = Workbook()
+        ws = wb.active
+        ws.title = "科目代码汇总"
+        ws.append(["会计科目代码", "会计科目描述", "报表科目-新准则", "报表科目-旧制度"])
+        ws.append(["6041010000", "补贴收入- 增值税返还", "其他收益", "补贴收入"])
+        ws.append(["6601010000", "销售费用-职工薪酬", "销售费用", "销售费用"])
+        ws2 = wb.create_sheet("税审披露表")
+        ws2.append(["会计科目代码", "会计科目描述", "财审附注披露口径", "纳税申报表-期间费用表", "职工薪酬纳税调整明细表取数"])
+        ws2.append(["6041010000", "补贴收入- 增值税返还", "其他收益", "", ""])
+        ws2.append(["6601010000", "销售费用-职工薪酬", "销售费用", "", ""])
+        wb.save(path)
+        return path
+
+    def _make_tbd(self, tmp_path):
+        """一行 TBD 数据：科目代码 1002050103（两口径不同）"""
+        import pandas as pd
+        path = tmp_path / "tbd.xlsx"
+        pd.DataFrame([
+            ["2024-01-05", "T-001", "6041010000", "补贴收入- 增值税返还", "收到补贴", "202401",
+             "甲公司", "C01", "TEST01", "DEPT1", "1", "100", "0", "100", "0", "100", "", "补贴-增值税返还", ""],
+        ], columns=["日期", "凭证号", "会计科目代码", "会计科目描述", "摘要", "期间", "公司描述", "公司代码",
+                    "明细代码", "受益部门代码", "日记帐行号", "原币借项发生额", "原币贷项发生额",
+                    "本币借项发生额", "本币贷项发生额", "本币发生净额(借-贷)", "专账段描述",
+                    "项目描述", "数据来源文件"]).to_excel(path, index=False)
+        return path
+
+    def test_new_standard_uses_c_column(self, tmp_path):
+        """新准则 → 报表科目=交易性金融资产（C列）"""
+        from core.tbd_tagger import tag_tbd
+        acct = self._make_acct_table(tmp_path)
+        tbd = self._make_tbd(tmp_path)
+        out = tmp_path / "out"
+        res = tag_tbd([tbd], acct, "测试行业", "202513-4", out, standard="新准则")
+        import pandas as pd
+        df = pd.read_csv(res["tagged_csv"], dtype=str)
+        assert df["打标"].iloc[0] == "其他收益"
+
+    def test_old_standard_uses_d_column(self, tmp_path):
+        """旧制度 → 报表科目=补贴收入（D列）"""
+        from core.tbd_tagger import tag_tbd
+        acct = self._make_acct_table(tmp_path)
+        tbd = self._make_tbd(tmp_path)
+        out = tmp_path / "out"
+        res = tag_tbd([tbd], acct, "测试行业", "202513-4", out, standard="旧制度")
+        import pandas as pd
+        df = pd.read_csv(res["tagged_csv"], dtype=str)
+        assert df["打标"].iloc[0] == "补贴收入"
+
+    def test_legacy_table_fallback(self, tmp_path):
+        """旧格式表（只有'报表科目'列）自动回退"""
+        import pandas as pd
+        from openpyxl import Workbook
+        acct = tmp_path / "旧格式.xlsx"
+        wb = Workbook()
+        ws = wb.active
+        ws.title = "科目代码汇总"
+        ws.append(["会计科目代码", "会计科目描述", "报表科目"])
+        ws.append(["6601010000", "销售费用-职工薪酬", "销售费用"])
+        ws2 = wb.create_sheet("税审披露表")
+        ws2.append(["会计科目代码", "会计科目描述", "财审附注披露口径", "纳税申报表-期间费用表", "职工薪酬纳税调整明细表取数"])
+        ws2.append(["6601010000", "销售费用-职工薪酬", "销售费用", "", ""])
+        wb.save(acct)
+
+        from core.tbd_tagger import tag_tbd
+        tbd = self._make_tbd(tmp_path)
+        tbd2 = tmp_path / "tbd2.xlsx"
+        pd.DataFrame([
+            ["2024-01-05", "T-001", "6601010000", "销售费用-职工薪酬", "发工资", "202401",
+             "甲公司", "C01", "TEST01", "DEPT1", "1", "100", "0", "100", "0", "100", "", "销售费用-工资", ""],
+        ], columns=["日期", "凭证号", "会计科目代码", "会计科目描述", "摘要", "期间", "公司描述", "公司代码",
+                    "明细代码", "受益部门代码", "日记帐行号", "原币借项发生额", "原币贷项发生额",
+                    "本币借项发生额", "本币贷项发生额", "本币发生净额(借-贷)", "专账段描述",
+                    "项目描述", "数据来源文件"]).to_excel(tbd2, index=False)
+        out = tmp_path / "out_legacy"
+        res = tag_tbd([tbd2], acct, "测试行业", "202513-4", out, standard="新准则")
+        df = pd.read_csv(res["tagged_csv"], dtype=str)
+        assert df["打标"].iloc[0] == "销售费用"
+
+    def test_missing_column_raises(self, tmp_path):
+        """两种口径列都缺失时报中文错误"""
+        import pandas as pd
+        from openpyxl import Workbook
+        acct = tmp_path / "缺列.xlsx"
+        wb = Workbook()
+        ws = wb.active
+        ws.title = "科目代码汇总"
+        ws.append(["会计科目代码", "会计科目描述"])
+        ws.append(["1001010000", "现金-人民币-默认"])
+        ws2 = wb.create_sheet("税审披露表")
+        ws2.append(["会计科目代码", "会计科目描述", "财审附注披露口径", "纳税申报表-期间费用表", "职工薪酬纳税调整明细表取数"])
+        ws2.append(["6601010000", "销售费用-职工薪酬", "销售费用", "", ""])
+        wb.save(acct)
+
+        from core.tbd_tagger import tag_tbd, TaggerError
+        with pytest.raises(TaggerError, match="报表科目"):
+            tag_tbd([], acct, "测试行业", "202513-4", tmp_path / "o", standard="新准则")

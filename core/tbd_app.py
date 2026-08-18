@@ -34,6 +34,7 @@ from PySide6.QtWidgets import (
     QMessageBox,
     QProgressBar,
     QPushButton,
+    QComboBox,
     QTextEdit,
     QVBoxLayout,
     QWidget,
@@ -82,6 +83,8 @@ class TBDMainWidget(QWidget):
         # 状态
         self.sector_name = QLineEdit()
         self.project_period = QLineEdit()
+        self.standard_combo = QComboBox()
+        self.standard_combo.addItems(["新准则", "旧制度"])  # 报表科目口径
         self.split_check = QCheckBox("按法人公司拆分文件（勾选后需提供法人公司名称索引表）")
         self.use_last = {"acct": QCheckBox("沿用上次"), "index": QCheckBox("沿用上次")}
         self.uploaded_path: dict[str, str | None] = {"acct": None, "index": None}
@@ -113,6 +116,9 @@ class TBDMainWidget(QWidget):
         info_layout.addSpacing(16)
         info_layout.addWidget(QLabel("项目周期（如 202513-4）："))
         info_layout.addWidget(self.project_period, 1)
+        info_layout.addSpacing(16)
+        info_layout.addWidget(QLabel("报表科目口径："))
+        info_layout.addWidget(self.standard_combo)
         outer.addWidget(info_box)
 
         # ---- ② TBD 原始数据 ----
@@ -368,7 +374,8 @@ class TBDMainWidget(QWidget):
         self.log_text.clear()
         self._append_log("=" * 56)
         self._append_log(f"  {APP_TITLE} 开始处理（行业：{self.sector_name.text().strip()}，"
-                         f"周期：{self.project_period.text().strip()}）")
+                         f"周期：{self.project_period.text().strip()}，"
+                         f"口径：{self.standard_combo.currentText()}）")
         self._append_log("=" * 56)
 
         out_dir = self._make_output_dir()
@@ -388,9 +395,10 @@ class TBDMainWidget(QWidget):
 
         def worker():
             try:
+                standard = self.standard_combo.currentText()  # 新准则/旧制度
                 res = tag_tbd(files, acct, sector, period, out_dir,
                               log=signals.log.emit, progress=signals.progress.emit,
-                              stop_event=self.stop_event)
+                              stop_event=self.stop_event, standard=standard)
                 if split_flag:
                     signals.log.emit("[信息] 正在按法人公司拆分...")
                     split_by_company(res["tagged_csv"], index, period, out_dir,

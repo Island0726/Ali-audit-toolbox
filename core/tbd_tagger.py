@@ -119,7 +119,8 @@ def save_tax_fee_report(pivot_df: pd.DataFrame, output_path, log=None) -> Path:
 
 
 def tag_tbd(data_files, acct_table_path, sector_name, project_period,
-            output_dir, log=None, progress=None, stop_event=None):
+            output_dir, log=None, progress=None, stop_event=None,
+            standard: str = "新准则"):
     """
     核心打标流程（与 notebook Cell 0 逻辑一致）。
 
@@ -128,6 +129,8 @@ def tag_tbd(data_files, acct_table_path, sector_name, project_period,
     sector_name     : 行业名称（如"天猫校园"）
     project_period  : 项目周期（如 "202513-4"）
     output_dir      : 输出目录（自动创建）
+    standard        : 报表科目口径 "新准则"/"旧制度"，决定用 C/D 列
+                      （"报表科目-新准则" / "报表科目-旧制度"）
 
     返回 {"tagged_csv": Path, "pl_report": Path, "tax_fee_report": Path}；
     失败抛 TaggerError（中文消息）。
@@ -142,7 +145,7 @@ def tag_tbd(data_files, acct_table_path, sector_name, project_period,
 
     # ---------------------- 读取科目代码表（增加数据校验，提前规避风险） ----------------------
     try:
-        # 读取"科目代码汇总"sheet：用于映射总账科目、报表科目
+        # 读取"科目代码汇总"sheet：用于映射报表科目（按口径选列）
         acct_accounting = pd.read_excel(
             acct_table_path,
             dtype={"会计科目代码": str},  # 强制转为字符串，避免前导零丢失（如"000123"变"123"）
@@ -159,6 +162,21 @@ def tag_tbd(data_files, acct_table_path, sector_name, project_period,
         for df, sheet_name in [(acct_accounting, "科目代码汇总"), (acct_tax, "税审披露表")]:
             if "会计科目代码" not in df.columns:
                 raise ValueError(f"sheet《{sheet_name}》中缺少核心列'会计科目代码'，请检查文件格式")
+
+        # 报表科目列：按口径选择（新准则→C列，旧制度→D列）；兼容旧表仅含"报表科目"
+        standard_col = {
+            "新准则": "报表科目-新准则",
+            "旧制度": "报表科目-旧制度",
+        }.get(standard)
+        if standard_col in acct_accounting.columns:
+            report_col = standard_col
+        elif "报表科目" in acct_accounting.columns:
+            report_col = "报表科目"  # 旧格式表（仅一列报表科目）回退
+        else:
+            raise ValueError(f"sheet《科目代码汇总》缺少报表科目列：需含'{standard_col}'（或旧格式'报表科目'），请检查文件格式")
+        # 统一重命名为"报表科目"，后续逻辑不变
+        if report_col != "报表科目":
+            acct_accounting = acct_accounting.rename(columns={report_col: "报表科目"})
 
         # 校验科目代码唯一性：重复代码会导致映射歧义（同一代码对应多个名称）
         if acct_accounting["会计科目代码"].duplicated().any():
@@ -276,9 +294,9 @@ def tag_tbd(data_files, acct_table_path, sector_name, project_period,
 
     progress(50, "正在关联科目代码映射表...")
 
-    # 6. 科目代码映射：关联总账科目、报表科目、税务披露口径（用join提升效率）
+    # 6. 科目代码映射：关联报表科目、税务披露口径（用join提升效率）
     # 构建映射表：以"会计科目代码"为索引，仅保留需要映射的列
-    mapping_accounting = acct_accounting.set_index("会计科目代码")[["总账科目", "报表科目"]]  # 会计口径映射
+    mapping_accounting = acct_accounting.set_index("会计科目代码")[["报表科目"]]  # 会计口径映射
     mapping_tax = acct_tax.set_index("会计科目代码")[["财审附注披露口径", "纳税申报表-期间费用表", "职工薪酬纳税调整明细表取数"]]  # 税务口径映射
 
     # 左连接映射数据：保留原始数据所有行，未匹配到的科目代码对应字段为NaN（不丢失数据）
