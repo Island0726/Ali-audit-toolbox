@@ -7,7 +7,7 @@ TBD 四费表打标工具 - 桌面应用（v0.0.2, PySide6）
   1. 上传 TBD 原始数据（xlsx，选文件夹或逐个添加）
   2. 上传/拖拽两张配比表（科目代码汇总表、法人公司名称索引表），支持"沿用上次"
   3. 输入板块名称、TBD期间，选择报表科目口径；可选按法人公司拆分
-  4. 输出：打标后TBD、分月分项损益表、税务四费表（含公式）→ 处理后结果_行业_周期/
+  4. 输出：用户指定目录，文件命名「{口径}_{板块}_打标后TBD/税务四费表/分月分项损益表_{期间}」
 
 核心逻辑在 core/（tagger.py / splitter.py / config.py），零界面依赖。
 """
@@ -184,7 +184,18 @@ class TBDMainWidget(QWidget):
         opt_layout = QVBoxLayout(opt_box)
         opt_layout.setContentsMargins(12, 10, 12, 10)
         opt_layout.addWidget(self.split_check)
-        note = QLabel("结果自动保存到：数据所在文件夹 / 处理后结果_板块名称_TBD期间 /")
+        # 输出目录选择行
+        dir_row = QHBoxLayout()
+        self.output_dir_edit = QLineEdit()
+        self.output_dir_edit.setReadOnly(True)
+        self.output_dir_edit.setPlaceholderText("点击右侧按钮选择结果存放目录...")
+        self.btn_output_dir = QPushButton("📂 选择输出目录")
+        self.btn_output_dir.clicked.connect(self._browse_output_dir)
+        dir_row.addWidget(QLabel("输出目录："))
+        dir_row.addWidget(self.output_dir_edit, 1)
+        dir_row.addWidget(self.btn_output_dir)
+        opt_layout.addLayout(dir_row)
+        note = QLabel("结果将按「{口径}_{板块}_文件类型_{期间}」命名保存到上述目录")
         note.setStyleSheet("color: #666;")
         opt_layout.addWidget(note)
         outer.addWidget(opt_box)
@@ -344,20 +355,25 @@ class TBDMainWidget(QWidget):
             errors.append("请输入板块名称")
         if not self.project_period.text().strip():
             errors.append("请输入TBD期间")
+        if not self.output_dir_edit.text().strip():
+            errors.append("请选择输出目录")
         if self._get_table_path("acct") is None:
             errors.append("请上传科目代码汇总表（或勾选沿用上次）")
         if self.split_check.isChecked() and self._get_table_path("index") is None:
             errors.append("已勾选拆分，但未提供法人公司名称索引表（请上传或勾选沿用上次）")
         return errors
 
+    def _browse_output_dir(self):
+        """选择结果输出目录"""
+        from PySide6.QtWidgets import QFileDialog
+        start = self.output_dir_edit.text() or ""
+        path = QFileDialog.getExistingDirectory(self, "选择结果输出目录", start)
+        if path:
+            self.output_dir_edit.setText(path)
+
     def _make_output_dir(self):
-        first = Path(self.file_list.item(0).text())
-        sector = self.sector_name.text().strip()
-        period = self.project_period.text().strip()
-        from core.utils import safe_name
-        safe_sector = safe_name(sector)
-        safe_period = safe_name(period)
-        out = first.parent / f"处理后结果_{safe_sector}_{safe_period}"
+        """返回用户指定输出目录（不存在则自动创建）"""
+        out = Path(self.output_dir_edit.text().strip())
         out.mkdir(parents=True, exist_ok=True)
         return out
 
@@ -373,8 +389,8 @@ class TBDMainWidget(QWidget):
         self._set_running(True)
         self.log_text.clear()
         self._append_log("=" * 56)
-        self._append_log(f"  {APP_TITLE} 开始处理（行业：{self.sector_name.text().strip()}，"
-                         f"周期：{self.project_period.text().strip()}，"
+        self._append_log(f"  {APP_TITLE} 开始处理（板块：{self.sector_name.text().strip()}，"
+                         f"TBD期间：{self.project_period.text().strip()}，"
                          f"口径：{self.standard_combo.currentText()}）")
         self._append_log("=" * 56)
 

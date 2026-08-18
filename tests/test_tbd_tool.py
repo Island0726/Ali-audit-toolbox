@@ -229,3 +229,74 @@ class TestAccountingStandard:
         from core.tbd_tagger import tag_tbd, TaggerError
         with pytest.raises(TaggerError, match="报表科目"):
             tag_tbd([], acct, "测试行业", "202513-4", tmp_path / "o", standard="新准则")
+
+
+class TestOutputNaming:
+    """输出文件命名：{口径}_{板块}_文件类型_{期间}"""
+
+    def test_new_standard_naming(self, tmp_path):
+        """新准则 → 文件前缀 新准则_测试行业_"""
+        import pandas as pd
+        from core.tbd_tagger import tag_tbd
+
+        # 构造科目代码表
+        from openpyxl import Workbook
+        acct = tmp_path / "acct.xlsx"
+        wb = Workbook()
+        ws = wb.active
+        ws.title = "科目代码汇总"
+        ws.append(["会计科目代码", "会计科目描述", "报表科目-新准则", "报表科目-旧制度"])
+        ws.append(["6041010000", "补贴收入- 增值税返还", "其他收益", "补贴收入"])
+        ws2 = wb.create_sheet("税审披露表")
+        ws2.append(["会计科目代码", "会计科目描述", "财审附注披露口径", "纳税申报表-期间费用表", "职工薪酬纳税调整明细表取数"])
+        ws2.append(["6041010000", "补贴收入- 增值税返还", "其他收益", "", ""])
+        wb.save(acct)
+
+        tbd = tmp_path / "tbd.xlsx"
+        pd.DataFrame([
+            ["2024-01-05", "T-001", "6041010000", "补贴收入- 增值税返还", "收到补贴", "202401",
+             "甲公司", "C01", "TEST01", "DEPT1", "1", "100", "0", "100", "0", "100", "", "补贴-增值税返还", ""],
+        ], columns=["日期", "凭证号", "会计科目代码", "会计科目描述", "摘要", "期间", "公司描述",
+                    "公司代码", "明细代码", "受益部门代码", "日记帐行号", "原币借项发生额", "原币贷项发生额",
+                    "本币借项发生额", "本币贷项发生额", "本币发生净额(借-贷)", "专账段描述", "项目描述", "数据来源文件"]
+        ).to_excel(tbd, index=False)
+
+        out = tmp_path / "out"
+        res = tag_tbd([tbd], acct, "测试行业", "202513-4", out, standard="新准则")
+        names = sorted(p.name for p in out.iterdir())
+        print("输出文件:", names)
+        # 三个文件都带 新准则_测试行业_ 前缀和 _202513-4 后缀
+        assert any(n.startswith("新准则_测试行业_打标后TBD_202513-4") for n in names)
+        assert any(n.startswith("新准则_测试行业_税务四费表_202513-4") for n in names)
+        assert any(n.startswith("新准则_测试行业_分月分项损益表_202513-4") for n in names)
+
+    def test_old_standard_naming(self, tmp_path):
+        """旧制度 → 文件前缀 旧制度_测试行业_"""
+        import pandas as pd
+        from core.tbd_tagger import tag_tbd
+        # 复用上一个测试的构造逻辑，直接验证前缀
+        from openpyxl import Workbook
+        acct = tmp_path / "acct.xlsx"
+        wb = Workbook()
+        ws = wb.active
+        ws.title = "科目代码汇总"
+        ws.append(["会计科目代码", "会计科目描述", "报表科目-新准则", "报表科目-旧制度"])
+        ws.append(["6041010000", "补贴收入- 增值税返还", "其他收益", "补贴收入"])
+        ws2 = wb.create_sheet("税审披露表")
+        ws2.append(["会计科目代码", "会计科目描述", "财审附注披露口径", "纳税申报表-期间费用表", "职工薪酬纳税调整明细表取数"])
+        ws2.append(["6041010000", "补贴收入- 增值税返还", "其他收益", "", ""])
+        wb.save(acct)
+
+        tbd = tmp_path / "tbd.xlsx"
+        pd.DataFrame([
+            ["2024-01-05", "T-001", "6041010000", "补贴收入- 增值税返还", "收到补贴", "202401",
+             "甲公司", "C01", "TEST01", "DEPT1", "1", "100", "0", "100", "0", "100", "", "补贴-增值税返还", ""],
+        ], columns=["日期", "凭证号", "会计科目代码", "会计科目描述", "摘要", "期间", "公司描述",
+                    "公司代码", "明细代码", "受益部门代码", "日记帐行号", "原币借项发生额", "原币贷项发生额",
+                    "本币借项发生额", "本币贷项发生额", "本币发生净额(借-贷)", "专账段描述", "项目描述", "数据来源文件"]
+        ).to_excel(tbd, index=False)
+
+        out = tmp_path / "out"
+        res = tag_tbd([tbd], acct, "测试行业", "202513-4", out, standard="旧制度")
+        names = sorted(p.name for p in out.iterdir())
+        assert any(n.startswith("旧制度_测试行业_打标后TBD_202513-4") for n in names)

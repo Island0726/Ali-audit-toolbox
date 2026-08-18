@@ -375,10 +375,11 @@ def tag_tbd(data_files, acct_table_path, sector_name, project_period,
 
     # ---------------------- 保存结果文件（兼容中文，避免乱码） ----------------------
     try:
-        # 输出文件路径定义（明确各文件用途）
-        output_csv = output_dir / f"{sector_name}_打标后TBD_{project_period}.csv"  # 完整打标后数据（CSV格式，兼容更多工具）
-        output_损益分月分项表 = output_dir / f"{sector_name}_分月分项损益表_{project_period}.xlsx"  # 按月份+项目统计的损益数据
-        output_税务四费表 = output_dir / f"{sector_name}_税务四费表_{project_period}.xlsx"  # 销售/管理/研发费用的税务口径统计
+        # 输出文件路径定义：{口径}_{板块}_文件类型_{期间}
+        prefix = f"{standard}_{sector_name}"
+        output_csv = output_dir / f"{prefix}_打标后TBD_{project_period}.csv"  # 完整打标后数据（CSV格式，兼容更多工具）
+        output_损益分月分项表 = output_dir / f"{prefix}_分月分项损益表_{project_period}.xlsx"  # 按月份+项目统计的损益数据
+        output_税务四费表 = output_dir / f"{prefix}_税务四费表_{project_period}.xlsx"  # 销售/管理/研发费用的税务口径统计
 
         # 保存完整打标数据（CSV格式，utf-8-sig编码支持中文，避免Excel打开乱码）
         from core.utils import sanitize_csv_cells
