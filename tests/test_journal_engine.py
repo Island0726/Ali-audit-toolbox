@@ -432,6 +432,43 @@ class TestJournalProcessing:
         assert result["对方科目"].iloc[0] == "营业收入"
         assert result["对方科目"].iloc[1] == "应收账款"
 
+    def test_counterpart_group_key_ignores_date(self, engine):
+        """组 key = 凭证号（不含日期）：同凭证号跨日期归为同一组"""
+        df = pd.DataFrame({
+            "日期": ["2024-01-31", "2024-02-28"],
+            "凭证编号": [1, 1],
+            "借方金额": [1000, 0],
+            "贷方金额": [0, 1000],
+            "科目名称": ["应收账款", "营业收入"],
+        })
+        mapping = ColumnMapping(date="日期", voucher_no="凭证编号",
+                                 debit="借方金额", credit="贷方金额",
+                                 account_code="科目名称", account_name="科目名称")
+        cp, _ = engine._compute_counterparts(df, mapping)
+        assert cp.iloc[0] == "营业收入"
+        assert cp.iloc[1] == "应收账款"
+
+    def test_counterpart_rule1_group_by_amount(self, engine):
+        """规则1：同凭证同摘要下多笔不同金额，金额子组隔离对方科目"""
+        df = pd.DataFrame({
+            "日期": ["2024-01-15"] * 4,
+            "凭证编号": [1, 1, 1, 1],
+            "借方金额": [100, 0, 200, 0],
+            "贷方金额": [0, 100, 0, 200],
+            "科目名称": ["应收账款", "主营业务收入", "其他应收款", "其他业务收入"],
+            "摘要": ["货款", "货款", "货款", "货款"],
+        })
+        mapping = ColumnMapping(date="日期", voucher_no="凭证编号",
+                                 debit="借方金额", credit="贷方金额",
+                                 account_code="科目名称", account_name="科目名称",
+                                 abstract="摘要")
+        cp, _ = engine._compute_counterparts(df, mapping)
+        # 金额100的子组：应收账款 ↔ 主营业务收入；金额200的子组：其他应收款 ↔ 其他业务收入
+        assert cp.iloc[0] == "主营业务收入"
+        assert cp.iloc[1] == "应收账款"
+        assert cp.iloc[2] == "其他业务收入"
+        assert cp.iloc[3] == "其他应收款"
+
     def test_counterpart_rule3_same_account_both_sides(self, engine):
         """规则3：借贷方科目相同，对方科目 = 其他行次科目（包含同科目行）"""
         df = pd.DataFrame({

@@ -28,8 +28,9 @@ from PySide6.QtWidgets import (
 
 from core.journal_engine import ColumnMapping, JournalEngine
 from core.sheet_selector import SheetSelector
-from core.theme import PRIMARY_BUTTON_STYLE
-from core.utils import find_best_sheet, smart_header_row
+from core.tbd_tagger import add_counterpart_account
+from core.theme import PRIMARY_BUTTON_STYLE, enable_table_copy
+from core.utils import auto_map_columns, find_best_sheet, smart_header_row
 
 
 class AliCounterpartTool(QWidget):
@@ -111,6 +112,7 @@ class AliCounterpartTool(QWidget):
         right_layout.addWidget(QLabel("预览结果（前 50 行）:"))
         self.preview_table = QTableWidget()
         self.preview_table.setEditTriggers(QTableWidget.NoEditTriggers)
+        enable_table_copy(self.preview_table)  # 支持选中复制（Ctrl+C / 右键）
         self.preview_table.setAlternatingRowColors(True)
         self.preview_table.setWordWrap(True)
         self.preview_table.verticalHeader().setSectionResizeMode(QHeaderView.ResizeToContents)
@@ -192,22 +194,19 @@ class AliCounterpartTool(QWidget):
         self.status_message.emit(f"已加载: {os.path.basename(path)}")
 
     def _auto_map(self, df: pd.DataFrame) -> None:
-        KEYWORDS = {
-            "日期列": ["GL日期", "日期", "凭证日期", "记账日期"],
-            "凭证号列": ["单据编号", "凭证号", "凭证编号", "编号"],
-            "科目代码列": ["科目代码", "科目编码", "科目编号", "会计科目代码"],
-            "科目名称列": ["会计科目描述", "科目名称", "科目"],
-            "摘要列": ["日记帐行说明", "摘要", "说明", "备注"],
-            "借方金额列": ["本币借项发生额", "借方", "借方金额"],
-            "贷方金额列": ["本币贷项发生额", "贷方", "贷方金额"],
-        }
-        cols = list(df.columns)
-        for field, kws in KEYWORDS.items():
-            for col in cols:
-                if any(kw in col for kw in kws):
-                    idx = cols.index(col) + 1
-                    self.mappers[field].setCurrentIndex(idx)
-                    break
+        """按统一关键字索引表自动映射列（表在 core/utils.py，含阿里日记帐列名）
+
+        阿里导出的列名（GL日期、单据编号、本币借项发生额、日记帐行说明等）
+        已全部收录进统一关键字表，无需单独维护一份。
+        """
+        auto = auto_map_columns(df.columns, fields=[
+            "日期", "凭证号", "科目代码", "科目名称",
+            "摘要", "借方金额", "贷方金额",
+        ])
+        col_list = list(df.columns)
+        for field, col in auto.items():
+            # 下拉框第 0 项是「(未选择)」，真实列从下标 1 开始，所以 +1
+            self.mappers[f"{field}列"].setCurrentIndex(col_list.index(col) + 1)
 
     def _on_run(self) -> None:
         if self._df is None:
@@ -230,27 +229,30 @@ class AliCounterpartTool(QWidget):
             abstract=cols["摘要列"],
         )
 
+        log_lines: list[str] = []
         try:
-            counterpart, debug = self._engine._compute_counterparts(self._df, mapping)
-            self._result_df = self._df.copy()
-            self._result_df["对方科目"] = counterpart.values
-
-            self._populate_preview(self._result_df)
-            self.btn_save.setEnabled(True)
-
-            total = len(self._result_df)
-            empty = debug.get("empty_total", 0)
-            red = debug.get("red_letter_count", 0)
-            vouchers = debug.get("voucher_count", 0)
-            self.summary_view.setText(
-                f"共 {total} 行 | {vouchers} 张凭证\n"
-                f"对方科目已计算：红字冲销 {red} 处，空值 {empty} 行"
-            )
-            self.status_message.emit(
-                f"对方科目计算完成: {total} 行, {vouchers} 凭证"
-            )
+            # 与打标流程共用同一口径：报表科目优先、按公司代码分组、金额子组等
+            result_df = add_counterpart_account(self._df.copy(), log=log_lines.append, mapping=mapping)
         except Exception as e:
             QMessageBox.critical(self, "计算失败", str(e))
+            return
+
+        if "对方科目" not in result_df.columns:
+            QMessageBox.warning(self, "无法计算", "\n".join(log_lines) or "数据缺少必要列")
+            return
+
+        self._result_df = result_df
+        self._populate_preview(self._result_df)
+        self.btn_save.setEnabled(True)
+
+        empty = int((self._result_df["对方科目"] == "").sum())
+        self.summary_view.setText(
+            "\n".join(log_lines)
+            + f"\n共 {len(self._result_df)} 行，其中对方科目为空 {empty} 行"
+        )
+        self.status_message.emit(
+            f"对方科目计算完成: {len(self._result_df)} 行"
+        )
 
     def _populate_preview(self, df: pd.DataFrame) -> None:
         from core.theme import populate_table

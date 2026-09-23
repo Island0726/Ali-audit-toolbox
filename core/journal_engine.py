@@ -17,24 +17,20 @@ from dataclasses import dataclass, field
 import numpy as np
 import pandas as pd
 
-# 列识别关键词
-COLUMN_KEYWORDS: dict[str, list[str]] = {
-    "date": ["日期", "凭证日期", "业务日期", "记帐日期", "记账日期", "date"],
-    "voucher_type": ["凭证类型", "凭证种类", "类型", "类别", "kind", "type"],
-    "voucher_no": ["凭证号", "凭证编号", "编号", "voucher_no", "no"],
-    "debit": ["借方", "借方金额", "debit", "dr"],
-    "credit": ["贷方", "贷方金额", "credit", "cr"],
-    # 顺序很重要：先匹配更具体的名称，避免「科目」同时匹配代码和名称
-    "account_code": [
-        "科目代码", "科目编码", "账户编码", "总账编码",
-        "account_code", "code", "编码", "代码",
-    ],
-    "account_name": [
-        "科目名称", "账户名称", "总账科目", "会计科目",
-        "account_name", "name",
-    ],
+from core.utils import auto_map_columns
+
+# 列识别：复用 core/utils.py 的统一关键字索引表（所有工具共用一份）。
+# 这里只维护「统一表中的中文字段名 → ColumnMapping 英文属性名」的对应关系。
+FIELD_TO_ATTR: dict[str, str] = {
+    "日期": "date",
+    "凭证类型": "voucher_type",
+    "凭证号": "voucher_no",
+    "借方金额": "debit",
+    "贷方金额": "credit",
+    "科目代码": "account_code",
+    "科目名称": "account_name",
     # 摘要：用于补充匹配对方科目
-    "abstract": ["摘要", "说明", "备注", "abstract", "description", "memo"],
+    "摘要": "abstract",
 }
 
 # 内容模式
@@ -282,17 +278,10 @@ class JournalEngine:
         mapping = ColumnMapping()
         cols = list(df.columns)
 
-        # 阶段 1：按列名关键词匹配
-        for field_name, keywords in COLUMN_KEYWORDS.items():
-            for col in cols:
-                col_str = str(col).strip().lower()
-                for kw in keywords:
-                    if kw.lower() in col_str:
-                        if not getattr(mapping, field_name):
-                            setattr(mapping, field_name, col)
-                            break
-                if getattr(mapping, field_name):
-                    break
+        # 阶段 1：按列名关键词匹配（统一关键字表：关键字精确度优先 + 列认领防重叠）
+        auto = auto_map_columns(cols, fields=list(FIELD_TO_ATTR))
+        for field_name, attr in FIELD_TO_ATTR.items():
+            setattr(mapping, attr, auto.get(field_name, ""))
 
         # 阶段 2：内容模式兜底（针对日期）
         if not mapping.date:
@@ -489,13 +478,15 @@ class JournalEngine:
     ) -> tuple[pd.Series, dict]:
         """计算对方科目：同组其他行次科目用 / 拼接
 
-        规则：
-        1. 凭证编号 + 摘要 相同的行构成一组（一个业务），对方科目 = 组内
-           其他行次的科目（排除本行科目）；
-        2. 不满足规则 1（无摘要 / 摘要为空 / 组内取不到对方）时，按凭证编号
+        规则（按优先级）：
+        1. 凭证编号 + 摘要 + 金额 相同的行构成一组（同一笔业务的借贷行，
+           行金额 = 借方非0取借方，否则取贷方），对方科目 = 组内其他行次的科目；
+        2. 规则 1 取不到对方时，回退到 凭证编号 + 摘要 子组
+           （仅摘要非空的行参与），对方科目 = 子组内其他行次的科目；
+        3. 仍取不到（无摘要 / 摘要为空 / 组内只有本行）时，按凭证编号
            整张凭证为一组，对方科目 = 组内其他行次的科目（排除本行科目）；
-        3. 组内借贷存在同科目时，对方科目 = 组内其他行次科目（仅排除本行）；
-        4. 单边凭证（只有借方或只有贷方发生额）时，对方科目 = 组内其他
+        4. 组内借贷存在同科目时，对方科目 = 组内其他行次科目（仅排除本行）；
+        5. 单边凭证（只有借方或只有贷方发生额）时，对方科目 = 组内其他
            行次科目（仅排除本行）。
 
         实现：组级统计用全局 groupby 一次算完，行循环只做集合运算，
@@ -510,10 +501,9 @@ class JournalEngine:
             return pd.Series([""] * len(df)), debug
 
         key_cols = [mapping.voucher_no]
-        if mapping.date:
-            key_cols.insert(0, mapping.date)
         if mapping.voucher_type:
             key_cols.insert(0, mapping.voucher_type)
+        # 注意：日期不参与分组 —— 组 key = [凭证类型|]凭证号，摘要子组 = 凭证号|摘要
 
         # ── 列提取（向量化）──
         if mapping.debit:
@@ -536,21 +526,24 @@ class JournalEngine:
         for col in key_cols[1:]:
             key = key.str.cat(df[col].fillna("").astype(str), sep="|")
 
+        # 行金额：借方非0取借方，否则取贷方（同一笔业务的借贷行金额一致）
+        amount = np.where(debit.to_numpy() != 0, debit.to_numpy(), credit.to_numpy())
         work = pd.DataFrame({
             "key": key.to_numpy(),
             "dnz": debit.ne(0).to_numpy(),
             "cnz": credit.ne(0).to_numpy(),
             "nz": (debit.ne(0) | credit.ne(0)).to_numpy(),
             "acct": acct.to_numpy(),
+            "amount": amount,
         })
         if has_abstract:
             work["abstract"] = abstract.to_numpy()
         n = len(work)
 
-        # 凭证级统计（规则 2 的组 = key）
+        # 凭证级统计（规则 3 的组 = key）
         gid_arr, mode_map, aset_map, count_map = self._group_meta(work, ["key"])
 
-        # 摘要子组统计（规则 1 的组 = key + abstract，仅摘要非空的行参与）
+        # 摘要子组统计（规则 2 的组 = key + abstract，仅摘要非空的行参与）
         gid1 = np.full(n, -1, dtype=np.int64)
         if has_abstract:
             r1_mask = work["abstract"].ne("").to_numpy()
@@ -562,6 +555,17 @@ class JournalEngine:
         else:
             mode1_map = aset1_map = count1_map = {}
             r1_mask = np.zeros(n, dtype=bool)
+
+        # 金额子组统计（规则 1 的组 = key + abstract + amount，仅摘要非空的行参与；
+        # 同一笔业务的借贷行金额一致，金额分层可隔离同摘要下的多笔不同金额业务）
+        gid0 = np.full(n, -1, dtype=np.int64)
+        if has_abstract and len(r1_work):
+            gid0_arr, mode0_map, aset0_map, count0_map = self._group_meta(
+                r1_work, ["key", "abstract", "amount"],
+            )
+            gid0[r1_mask] = gid0_arr
+        else:
+            mode0_map = aset0_map = count0_map = {}
 
         # ── 行循环：只做集合运算 ──
         dnz_arr = work["dnz"].to_numpy()
@@ -588,12 +592,17 @@ class JournalEngine:
             g = gid_arr[i]
             out: list[str] = []
 
-            # 规则 1：优先在 (凭证编号+摘要) 子组内取
+            # 规则 1：优先在 (凭证编号+摘要+金额) 子组内取
             if r1_mask[i]:
+                g0 = int(gid0[i])
+                out = self._accounts_for(own, g0, aset0_map, count0_map, mode0_map[g0])
+
+            # 规则 2：金额子组取不到 → 回退 (凭证编号+摘要) 子组
+            if not out and r1_mask[i]:
                 g1 = int(gid1[i])
                 out = self._accounts_for(own, g1, aset1_map, count1_map, mode1_map[g1])
 
-            # 规则 2：子组取不到 → 回退整张凭证
+            # 规则 3：子组取不到 → 回退整张凭证
             if not out:
                 out = self._accounts_for(own, g, aset_map, count_map, mode_map[g])
 

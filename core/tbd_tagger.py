@@ -2,6 +2,7 @@
 """打标核心：TBD 数据清洗与打标（提取自 notebook Cell 0）。零界面依赖。"""
 from __future__ import annotations
 
+import csv
 import threading
 from pathlib import Path
 
@@ -9,7 +10,7 @@ import numpy as np
 import pandas as pd
 from openpyxl import load_workbook
 
-from core.utils import detect_tbd_header_row
+from core.utils import detect_tbd_header_row, sanitize_csv_cells
 
 
 class TaggerError(Exception):
@@ -19,11 +20,16 @@ class TaggerError(Exception):
 # 税务四费口径：销售/管理/研发/财务费用
 FOUR_FEES = ["销售费用", "管理费用", "研发费用", "财务费用"]
 
+# Excel 单 sheet 行数上限（含表头）。超限时 xlsx 无法写入，
+# 且 pandas 会把真实错误掩成 IndexError("At least one sheet must be visible")，故提前拦截
+EXCEL_MAX_ROWS = 1_048_576
+
 
 def filter_four_fees(df: pd.DataFrame) -> pd.DataFrame:
-    """筛选税务四费表数据：BS/PL = PL 且 打标 ∈ 四费口径。"""
+    """筛选税务四费表数据：BS/PL = PL 且 报表科目（旧名"打标"）∈ 四费口径。"""
+    tag_col = "报表科目" if "报表科目" in df.columns else "打标"
     return df[
-        (df["BS/PL"] == "PL") & df["打标"].isin(FOUR_FEES)
+        (df["BS/PL"] == "PL") & df[tag_col].isin(FOUR_FEES)
     ].copy()
 
 
@@ -40,6 +46,10 @@ def save_tagged_xlsx(df: pd.DataFrame, output_path, log=None) -> Path:
     保证 Excel 打开时：前导零不丢、长数字不变科学计数法。
     """
     log = log or (lambda msg: None)
+    if len(df) >= EXCEL_MAX_ROWS:
+        raise TaggerError(
+            f"数据共 {len(df)} 行，超出 Excel 单表上限（{EXCEL_MAX_ROWS} 行），无法导出 xlsx，请改用 CSV 输出"
+        )
     out = Path(output_path)
     out.parent.mkdir(parents=True, exist_ok=True)
     # 先确保代码列是字符串（NaN 填空），避免写入后变数值
@@ -47,6 +57,10 @@ def save_tagged_xlsx(df: pd.DataFrame, output_path, log=None) -> Path:
     for col in TEXT_CODE_COLS:
         if col in df_out.columns:
             df_out[col] = df_out[col].fillna("").astype(str)
+    # 清除 Excel 非法控制字符（CSV 数据常见，如 \x0b/\x0c），
+    # 否则 openpyxl 写入时报 "xx cannot be used in worksheets"
+    from core.utils import strip_illegal_excel_chars
+    df_out = strip_illegal_excel_chars(df_out)
     with pd.ExcelWriter(out, engine="openpyxl") as writer:
         df_out.to_excel(writer, index=False)
         ws = writer.sheets["Sheet1"]
@@ -79,7 +93,7 @@ TAX_FEE_COL_ORDER = [
 def build_tax_fee_report(df: pd.DataFrame) -> pd.DataFrame:
     """从打标后数据生成税务四费表透视 DataFrame（筛选+透视+小计+列序）。
 
-    输入需含：打标、BS/PL、本币发生净额(借-贷)、专账段描述及行维度字段。
+    输入需含：报表科目（旧名"打标"）、BS/PL、本币发生净额(借-贷)、专账段描述及行维度字段。
     """
     df_四费 = filter_four_fees(df)
 
@@ -90,11 +104,12 @@ def build_tax_fee_report(df: pd.DataFrame) -> pd.DataFrame:
         else:
             df_四费[field] = df_四费[field].fillna("")
 
-    # 透视表：行=7字段，列=打标×专账段描述，值=本币发生净额
+    # 透视表：行=7字段，列=报表科目(旧名"打标")×专账段描述，值=本币发生净额
+    tag_col = "报表科目" if "报表科目" in df.columns else "打标"
     pivot = df_四费.pivot_table(
         values="本币发生净额(借-贷)",
         index=TAX_FEE_ROW_FIELDS,
-        columns=["打标", "专账段描述"],
+        columns=[tag_col, "专账段描述"],
         aggfunc="sum",
         fill_value=0,
     )
@@ -152,13 +167,124 @@ def save_tax_fee_report(pivot_df: pd.DataFrame, output_path, log=None) -> Path:
     return out
 
 
+def _sniff_csv_sep(file: Path, sample_bytes: int = 65536) -> str:
+    """嗅探 CSV 分隔符（逗号/制表符/分号/竖线），供 C 引擎高效读取。失败回退逗号。"""
+    with open(file, "r", encoding="utf-8-sig", errors="replace") as fh:
+        sample = fh.read(sample_bytes)
+    try:
+        return csv.Sniffer().sniff(sample, delimiters=",\t;|").delimiter
+    except csv.Error:
+        return ","
+
+
+def _read_csv_data(file: Path) -> pd.DataFrame:
+    """读取 CSV 数据文件：自动兼容 utf-8 / utf-8-sig / gb18030 编码与常见分隔符。
+
+    与 xlsx 路径保持一致：统一按字符串读取、不自动解析日期，第一行视为表头。
+    """
+    sep = _sniff_csv_sep(file)
+    for enc in ("utf-8-sig", "gb18030"):
+        try:
+            df = pd.read_csv(file, dtype=str, parse_dates=False, sep=sep, encoding=enc)
+        except (UnicodeDecodeError, UnicodeError):
+            continue  # 编码不符，尝试下一种
+        if df.shape[1] == 1:
+            # 整行被当成单列 → 分隔符嗅探失败，退回 pandas 自动识别（python 引擎）
+            try:
+                df = pd.read_csv(file, dtype=str, parse_dates=False,
+                                 sep=None, engine="python", encoding=enc)
+            except Exception:
+                pass
+        return df
+    # 兜底：替换非法字节，尽量不中断整个打标流程
+    return pd.read_csv(file, dtype=str, parse_dates=False, sep=sep,
+                       encoding="gb18030", encoding_errors="replace")
+
+
+def add_counterpart_account(df: pd.DataFrame, log=None, mapping=None) -> pd.DataFrame:
+    """在数据上计算「对方科目」列（打标流程与独立对方科目工具共用同一口径）。
+
+    - 对方科目取值口径：优先用报表科目列（打标结果），兼容旧列名"打标"，
+      都没有时回退科目名称列（会计科目描述）；
+    - 列名默认按统一关键字表自动映射（凭证号/本币借项发生额/摘要等），
+      也可通过 mapping 传入手动指定的列映射（独立工具的列下拉框）；
+    - 按「公司代码」分组后分别计算，避免不同公司同号凭证互相污染；
+    - 对方科目固定追加为最后一列；
+    - 缺少凭证号或科目列时警告跳过，不中断流程。
+    """
+    from core.journal_engine import ColumnMapping, JournalEngine
+    from core.utils import auto_map_columns
+
+    log = log or (lambda msg: None)
+    if mapping is None:
+        auto = auto_map_columns(df.columns, fields=[
+            "日期", "凭证号", "科目代码", "科目名称", "摘要", "借方金额", "贷方金额",
+        ])
+        if "凭证号" not in auto:
+            log("[警告] 数据缺少凭证号列，无法计算对方科目，已跳过")
+            return df
+        mapping = ColumnMapping(
+            date=auto.get("日期", ""),
+            voucher_type="",  # TBD 无凭证类型列
+            voucher_no=auto["凭证号"],
+            debit=auto.get("借方金额", ""),
+            credit=auto.get("贷方金额", ""),
+            account_code=auto.get("科目代码", ""),
+            account_name=auto.get("科目名称", ""),
+            abstract=auto.get("摘要", ""),
+        )
+
+    # 对方科目取值口径：报表科目（打标结果）优先，兼容旧列名"打标"，最后回退科目名称列
+    if "报表科目" in df.columns:
+        account_col = "报表科目"
+    elif "打标" in df.columns:
+        account_col = "打标"
+    elif mapping.account_name and mapping.account_name in df.columns:
+        account_col = mapping.account_name
+    else:
+        log("[警告] 数据缺少报表科目/科目名称列，无法计算对方科目，已跳过")
+        return df
+    if not mapping.voucher_no or mapping.voucher_no not in df.columns:
+        log("[警告] 数据缺少凭证号列，无法计算对方科目，已跳过")
+        return df
+    mapping.account_name = account_col
+    log(f"[信息] 对方科目列映射：凭证号={mapping.voucher_no}，对方科目取值列={account_col}，"
+        f"借方={mapping.debit or '无'}，贷方={mapping.credit or '无'}，摘要={mapping.abstract or '无'}")
+
+    engine = JournalEngine()
+    total_debug = {"empty_total": 0, "red_letter_count": 0, "voucher_count": 0}
+    if "公司代码" in df.columns:
+        parts = []
+        for _, g in df.groupby("公司代码", sort=False):
+            cp, dbg = engine._compute_counterparts(g, mapping)
+            parts.append(cp)
+            for k in total_debug:
+                total_debug[k] += dbg.get(k, 0)
+        counterpart = pd.concat(parts) if parts else pd.Series([""] * len(df), index=df.index)
+    else:
+        counterpart, total_debug = engine._compute_counterparts(df, mapping)
+
+    out = df.drop(columns=["对方科目"], errors="ignore").copy()
+    # 未匹配报表科目的行打标为空，会以空串混入对方科目集合，清理掉空段
+    counterpart = counterpart.map(
+        lambda s: " / ".join(p for p in s.split(" / ") if p) if s else s
+    )
+    # 对方科目固定放在最后一列；分组计算后拼接的行序可能与原数据不一致
+    # （公司代码交错时 groupby+concat 会改变顺序），必须按索引对齐，不能用 to_numpy 按位置插入
+    counterpart = counterpart.reindex(df.index).fillna("")
+    out["对方科目"] = counterpart
+    log(f"[完成] 对方科目计算完成：{total_debug.get('voucher_count', 0)} 张凭证，"
+        f"红字冲销 {total_debug.get('red_letter_count', 0)} 处，空值 {total_debug.get('empty_total', 0)} 行")
+    return out
+
+
 def tag_tbd(data_files, acct_table_path, sector_name, project_period,
             output_dir, log=None, progress=None, stop_event=None,
             standard: str = "新准则"):
     """
     核心打标流程（与 notebook Cell 0 逻辑一致）。
 
-    data_files      : TBD xlsx 文件列表
+    data_files      : TBD 数据文件列表（支持 .xlsx / .xlsm / .csv）
     acct_table_path : 科目代码汇总表 xlsx（含「科目代码汇总」「税审披露表」两个 sheet）
     sector_name     : 行业名称（如"天猫校园"）
     project_period  : 项目周期（如 "202513-4"）
@@ -234,17 +360,19 @@ def tag_tbd(data_files, acct_table_path, sector_name, project_period,
         if stop_event.is_set():
             raise TaggerError("用户已请求停止，终止处理")
         try:
-            # 自动识别表头行（原文件表头可能在第一行或第三行等，不固定）
-            header_row = detect_tbd_header_row(file)
-            df = pd.read_excel(
-                file,
-                header=header_row,  # 0-based 行号：0=第1行，2=第3行
-                dtype=str,  # 先统一按字符串读取，避免数值列提前转换导致格式问题
-                parse_dates=False,  # 不自动解析日期（避免"期间"列被误判为日期）
-                engine="openpyxl"  # 读取.xlsx文件的专用引擎，兼容性更好
-            )
-            # 新增"数据来源文件"列：记录每条数据的原始文件，便于后续排查数据问题
-            df["数据来源文件"] = file.name
+            if file.suffix.lower() == ".csv":
+                # CSV：第一行即表头，编码/分隔符自动兼容（见 _read_csv_data）
+                df = _read_csv_data(file)
+            else:
+                # 自动识别表头行（原文件表头可能在第一行或第三行等，不固定）
+                header_row = detect_tbd_header_row(file)
+                df = pd.read_excel(
+                    file,
+                    header=header_row,  # 0-based 行号：0=第1行，2=第3行
+                    dtype=str,  # 先统一按字符串读取，避免数值列提前转换导致格式问题
+                    parse_dates=False,  # 不自动解析日期（避免"期间"列被误判为日期）
+                    engine="openpyxl"  # 读取.xlsx文件的专用引擎，兼容性更好
+                )
             dfs.append(df)
         except Exception as e:
             log(f"[警告] 读取文件【{file.name}】失败：{e}，该文件将跳过处理")
@@ -255,6 +383,9 @@ def tag_tbd(data_files, acct_table_path, sector_name, project_period,
 
     # 合并所有数据：ignore_index=True重置索引，避免重复索引问题
     merged_data = pd.concat(dfs, ignore_index=True)
+    # 清除 Excel/openpyxl 不接受的控制字符（CSV 数据常见），避免后续 xlsx 导出报错
+    from core.utils import strip_illegal_excel_chars
+    merged_data = strip_illegal_excel_chars(merged_data)
     log(f"[信息] 合并完成，共 {len(merged_data)} 行数据")
 
     progress(20, "正在校验数据列...")
@@ -337,6 +468,16 @@ def tag_tbd(data_files, acct_table_path, sector_name, project_period,
     merged_data = merged_data.join(mapping_accounting, on="会计科目代码", how="left")
     merged_data = merged_data.join(mapping_tax, on="会计科目代码", how="left")
 
+    # 映射表中的空列会被 pandas 推断为 float64，后续规则需要写入中文文本。
+    # 统一转成字符串列，避免新版 pandas 将不兼容赋值升级为错误。
+    text_override_cols = [
+        "财审附注披露口径",
+        "纳税申报表-期间费用表",
+        "职工薪酬纳税调整明细表取数",
+    ]
+    for col in text_override_cols:
+        merged_data[col] = merged_data[col].astype("string")
+
     # ---------------------- 补充逻辑：更新职工薪酬纳税调整明细表取数规则 ----------------------
     # 场景：会计科目描述为"费用-员工福利费用-工作餐"，但项目描述不是"员工福利项目-中餐补贴"
     # 规则：此类费用应归入"二、职工福利费支出"
@@ -384,15 +525,22 @@ def tag_tbd(data_files, acct_table_path, sector_name, project_period,
     # 整数列：日记帐行号转为整数（支持NaN，用Int64类型）
     merged_data["日记帐行号"] = pd.to_numeric(merged_data["日记帐行号"], errors="coerce").astype("Int64")
 
+    # 输出列名："打标" → "报表科目"（打标完成后统一改名，对方科目及后续报表均使用新列名）
+    merged_data = merged_data.rename(columns={"打标": "报表科目"})
+
+    progress(65, "正在计算对方科目...")
+    # 融入「对方科目」功能：打标完成后基于凭证分组计算（见 add_counterpart_account）
+    merged_data = add_counterpart_account(merged_data, log=log)
+
     progress(70, "正在生成分月分项损益表...")
 
     # ---------------------- 生成分月分项损益表（按利润表数据统计） ----------------------
     # 筛选利润表数据（BS/PL为"PL"，即本年利润表数据）
     df_PL = merged_data[merged_data['BS/PL'] == 'PL']
-    # 透视表统计：按法人公司+公司代码+打标+会计科目描述分组，按期间列展示净额合计
+    # 透视表统计：按法人公司+公司代码+报表科目+会计科目描述分组，按期间列展示净额合计
     pivot_df = df_PL.pivot_table(
         values='本币发生净额(借-贷)',  # 统计字段：本币净额
-        index=["法人公司名称", "公司代码", "打标", "会计科目描述"],  # 行维度：分组条件
+        index=["法人公司名称", "公司代码", "报表科目", "会计科目描述"],  # 行维度：分组条件
         columns='期间',  # 列维度：按期间拆分
         aggfunc='sum'  # 聚合方式：求和
     )
@@ -402,7 +550,7 @@ def tag_tbd(data_files, acct_table_path, sector_name, project_period,
     progress(80, "正在生成税务四费表...")
 
     # ---------------------- 生成税务四费表（按税务口径统计销售/管理/研发费用） ----------------------
-    # 复用公共函数：筛选（BS/PL=PL 且 打标∈四费）+ 透视 + 小计 + 固定列序
+    # 复用公共函数：筛选（BS/PL=PL 且 报表科目∈四费）+ 透视 + 小计 + 固定列序
     pivot_四费 = build_tax_fee_report(merged_data)
 
     progress(90, "正在保存结果文件...")
@@ -415,15 +563,29 @@ def tag_tbd(data_files, acct_table_path, sector_name, project_period,
         output_损益分月分项表 = output_dir / f"{prefix}_分月分项损益表_{project_period}.xlsx"  # 按月份+项目统计的损益数据
         output_税务四费表 = output_dir / f"{prefix}_税务四费表_{project_period}.xlsx"  # 销售/管理/研发费用的税务口径统计
 
-        # 保存完整打标数据（CSV格式，utf-8-sig编码支持中文，避免Excel打开乱码）
-        from core.utils import sanitize_csv_cells
+        # 所有 CSV 输出统一消毒公式前缀，避免 Excel 打开来源文本时执行公式。
         sanitize_csv_cells(merged_data).to_csv(output_csv, index=False, encoding="utf-8-sig")
-        # 同时导出 xlsx（代码列强制文本格式，保证前导零/长数字不丢失）
-        output_xlsx = save_tagged_xlsx(merged_data, output_dir / f"{prefix}_打标后TBD_{project_period}.xlsx", log=log)
-        # 保存分月分项损益表（Excel格式）
-        pivot_df.to_excel(output_损益分月分项表, index=False)
-        # 保存税务四费表（Excel格式，含审定数公式）
-        save_tax_fee_report(pivot_四费, output_税务四费表, log=log)
+        # 同时导出 xlsx（代码列强制文本格式，保证前导零/长数字不丢失）；
+        # 超过 Excel 单表行上限时跳过（完整数据已在上面的 CSV 中），避免保存时抛错
+        output_xlsx = None
+        if len(merged_data) < EXCEL_MAX_ROWS:
+            output_xlsx = save_tagged_xlsx(merged_data, output_dir / f"{prefix}_打标后TBD_{project_period}.xlsx", log=log)
+        else:
+            log(f"[警告] 打标数据共 {len(merged_data)} 行，超出 Excel 单表上限（{EXCEL_MAX_ROWS} 行），已跳过打标后TBD的 xlsx 导出，完整数据见 CSV 文件")
+        # 保存分月分项损益表（Excel格式）；超限时降级为 CSV，避免丢失汇总结果
+        if len(pivot_df) < EXCEL_MAX_ROWS:
+            pivot_df.to_excel(output_损益分月分项表, index=False)
+        else:
+            output_损益分月分项表 = output_损益分月分项表.with_suffix(".csv")
+            sanitize_csv_cells(pivot_df).to_csv(output_损益分月分项表, index=False, encoding="utf-8-sig")
+            log(f"[警告] 分月分项损益表超出 Excel 单表上限，已改为输出 CSV：{output_损益分月分项表.name}")
+        # 保存税务四费表（Excel格式，含审定数公式）；超限时降级为 CSV（无公式）
+        if len(pivot_四费) < EXCEL_MAX_ROWS:
+            save_tax_fee_report(pivot_四费, output_税务四费表, log=log)
+        else:
+            output_税务四费表 = output_税务四费表.with_suffix(".csv")
+            sanitize_csv_cells(pivot_四费).to_csv(output_税务四费表, index=False, encoding="utf-8-sig")
+            log(f"[警告] 税务四费表超出 Excel 单表上限，已改为输出 CSV（无审定数公式）：{output_税务四费表.name}")
 
         log(f"[完成] 打标数据：{output_csv}")
         log(f"[完成] 分月分项损益表：{output_损益分月分项表}")

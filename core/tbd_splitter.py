@@ -37,7 +37,7 @@ def split_by_company(tagged_csv, index_table_path, project_period,
     progress(5, "正在读取打标数据...")
     try:
         df = pd.read_csv(tagged_csv, dtype={"法人公司名称": str, "会计科目代码": str,
-                                            "打标": str, "公司代码": str}, low_memory=False)
+                                            "报表科目": str, "公司代码": str}, low_memory=False)
     except Exception as e:
         raise TaggerError(f"读取打标数据失败：{e}") from e
     if "公司代码" not in df.columns:

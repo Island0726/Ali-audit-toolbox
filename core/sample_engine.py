@@ -20,8 +20,13 @@ class SubjectFilter:
     """科目过滤器基类"""
     mode: str = ""   # "all" | "specific" | "toplevel" | "fuzzy"
 
-    def apply(self, df: pd.DataFrame, code_col: str, name_col: str) -> pd.Series:
-        """返回布尔 Series，True 表示该行通过过滤"""
+    def apply(self, df: pd.DataFrame, code_col: str, name_col: str,
+              level1_col: str = "") -> pd.Series:
+        """返回布尔 Series，True 表示该行通过过滤
+
+        level1_col: 映射的一级科目列（如报表科目）。仅 TopLevelFilter 使用，
+                    传入后文字前缀改为按该列精确匹配。
+        """
         if self.mode == "all":
             return pd.Series([True] * len(df), index=df.index)
         raise NotImplementedError
@@ -42,7 +47,8 @@ class SpecificFilter(SubjectFilter):
         super().__init__(mode="specific")
         self.tokens = [t for t in tokens if t]
 
-    def apply(self, df: pd.DataFrame, code_col: str, name_col: str) -> pd.Series:
+    def apply(self, df: pd.DataFrame, code_col: str, name_col: str,
+              level1_col: str = "") -> pd.Series:
         if not self.tokens:
             return pd.Series([True] * len(df), index=df.index)
         codes = df[code_col].astype(str).str.strip()
@@ -54,12 +60,21 @@ class SpecificFilter(SubjectFilter):
 
 
 class TopLevelFilter(SubjectFilter):
-    """一级科目：智能识别代码前缀/名称前缀"""
+    """一级科目：智能识别代码前缀/名称前缀
+
+    匹配优先级（apply 时动态决定）:
+    1. 输入纯数字 → 科目代码前缀（如 1002 匹配 1002, 1002.01, 1002.01.01）
+    2. 输入文字且映射了一级科目列 → 按一级科目列精确匹配
+       （如报表科目列=“使用权资产”能命中会计科目描述为
+       “累计折旧-折旧-使用权资产”的行，两者报表科目相同）
+    3. 其余情况 → 科目名称前缀匹配（如 “银行存款” 匹配 “银行存款-工行”）
+    """
     def __init__(self, prefix: str):
         super().__init__(mode="toplevel")
         self.prefix = prefix.strip()
 
-    def apply(self, df: pd.DataFrame, code_col: str, name_col: str) -> pd.Series:
+    def apply(self, df: pd.DataFrame, code_col: str, name_col: str,
+              level1_col: str = "") -> pd.Series:
         if not self.prefix:
             return pd.Series([True] * len(df), index=df.index)
         codes = df[code_col].astype(str).str.strip()
@@ -68,7 +83,13 @@ class TopLevelFilter(SubjectFilter):
         # 纯数字 → 当作代码前缀（如 1002 匹配 1002, 1002.01, 1002.01.01）
         if self.prefix.isdigit():
             return codes.str.startswith(self.prefix)
-        # 否则 → 名称前缀匹配（如 "银行存款" 匹配 "银行存款-工行"）
+
+        # 映射了一级科目列 → 按该列精确匹配（打平打标口径差异，
+        # 如“累计折旧-使用权资产”明细行的报表科目也是“使用权资产”）
+        if level1_col and level1_col in df.columns:
+            return df[level1_col].astype(str).str.strip() == self.prefix
+
+        # 否则 → 名称前缀匹配（如 “银行存款” 匹配 “银行存款-工行”）
         return names.str.startswith(self.prefix)
 
 
@@ -78,7 +99,8 @@ class FuzzyFilter(SubjectFilter):
         super().__init__(mode="fuzzy")
         self.keywords = [k for k in keywords if k]
 
-    def apply(self, df: pd.DataFrame, code_col: str, name_col: str) -> pd.Series:
+    def apply(self, df: pd.DataFrame, code_col: str, name_col: str,
+              level1_col: str = "") -> pd.Series:
         if not self.keywords:
             return pd.Series([True] * len(df), index=df.index)
         codes = df[code_col].astype(str).str.strip()
@@ -272,6 +294,69 @@ class FullRule(SampleRule):
         return df.copy()
 
 
+def _parse_num(v) -> float | None:
+    """宽容解析数字：支持空值、千分位逗号；失败返回 None"""
+    s = str(v).strip().replace(",", "") if v not in (None, "") else ""
+    if not s:
+        return None
+    try:
+        return float(s)
+    except ValueError:
+        return None
+
+
+class StratifiedRule(SampleRule):
+    """分层抽样：按金额绝对值划分最多 5 层，每层抽取指定数量
+
+    - 区间闭合 [起, 止]，按净额绝对值匹配；起止反转时自动交换
+    - 层区间重叠时，行按层 1→5 顺序归属到第一个命中的层，不会重复抽出
+    - 起/止任一为空或非法的层跳过；数量留空或 ≤0 的层不抽
+    - 层内凭证数 ≤ 设置数量时全量抽出
+    - 抽取方式 pick_mode:
+        "random"  每层随机抽取，不设固定种子，每次运行结果不同（不可复现）
+        "top_n"   每层按金额绝对值降序取前 N 笔（大额优先，确定性）
+    - 不在任何层区间内的行不进入抽查结果
+    """
+
+    def __init__(self, tiers: list[dict] | None, pick_mode: str = "random"):
+        super().__init__(mode="stratified")
+        self.pick_mode = pick_mode if pick_mode in ("random", "top_n") else "random"
+        self.tiers: list[tuple[float, float, int]] = []
+        for t in tiers or []:
+            s = _parse_num(t.get("start"))
+            e = _parse_num(t.get("end"))
+            c = _parse_num(t.get("count"))
+            if s is None or e is None or c is None or c <= 0:
+                continue
+            self.tiers.append((min(s, e), max(s, e), int(c)))
+
+    def _pick(self, tier_df: pd.DataFrame, n: int, amount_col: str) -> pd.DataFrame:
+        if n >= len(tier_df):
+            return tier_df.copy()
+        if self.pick_mode == "top_n":
+            return tier_df.sort_values(amount_col, key=abs, ascending=False).head(n)
+        # 随机：不设固定种子，每次运行结果不同（审计抽样的不可预见性）
+        return tier_df.sample(n=n)
+
+    def _sample_one(self, df: pd.DataFrame, amount_col: str) -> pd.DataFrame:
+        if not self.tiers or df.empty:
+            return df.iloc[0:0]
+        amts = df[amount_col].abs()
+        parts: list[pd.DataFrame] = []
+        picked_idx: set = set()
+        for lo, hi, count in self.tiers:
+            mask = (amts >= lo) & (amts <= hi) & (~df.index.isin(picked_idx))
+            tier_df = df[mask]
+            if tier_df.empty:
+                continue
+            part = self._pick(tier_df, count, amount_col)
+            picked_idx.update(part.index)
+            parts.append(part)
+        if not parts:
+            return df.iloc[0:0]
+        return pd.concat(parts, ignore_index=True)
+
+
 def _first_level_code(code: str) -> str:
     """从科目代码提取一级代码（分隔符取首段，纯数字取前4位）"""
     code = str(code).strip()
@@ -314,6 +399,13 @@ def build_sample_rule(mode: str, params: dict) -> SampleRule:
         return rule
     if mode == "full":
         return FullRule()
+    if mode == "stratified":
+        rule = StratifiedRule(
+            tiers=params.get("tiers", []),
+            pick_mode=params.get("pick_mode", "random"),
+        )
+        rule.group_col = params.get("group_col", "")
+        return rule
     return SampleRule(mode=mode)
 
 
@@ -361,28 +453,51 @@ def execute_sampling(
         df["_month_"] = dt.dt.to_period("M")
         df["__dt__"] = dt
 
-    # 2b. 计算对方科目（复用 journal_engine 逻辑）
+    # 2b. 计算对方科目（与阿里TBD打标/对方科目工具完全同一口径）
     #     必须在科目过滤/抽样之前、在完整数据上计算：同凭证未通过过滤或
     #     未被抽中的反向行也要参与对方科目计算，否则抽查底稿中对方科目
-    #     会因凭证不完整而大面积为空
-    from core.journal_engine import ColumnMapping
-    mapping = ColumnMapping(
-        date=config.date_col,
-        voucher_type="",
-        voucher_no=config.voucher_col,
-        debit=config.debit_col,
-        credit=config.credit_col,
-        account_code=config.account_code_col,
-        account_name=config.account_name_col,
-        abstract=config.abstract_col,
-    )
-    df_for_cp = df.reset_index(drop=True)   # 对齐 _compute_counterparts 的 RangeIndex 返回
-    counterpart_series, _ = counterpart_engine._compute_counterparts(df_for_cp, mapping)
-    df["__对方科目__"] = counterpart_series.values
+    #     会因凭证不完整而大面积为空。
+    # 取数规则：原始文件已有"对方科目"列时直接带出（保留业务系统口径）；
+    # 否则统一走 add_counterpart_account：报表科目优先、按公司代码分组、
+    # 金额子组/摘要子组/整张凭证三级匹配（与打标流程完全一致）。
+    if "对方科目" in df.columns:
+        df["__对方科目__"] = df["对方科目"].fillna("").astype(str)
+    else:
+        from core.journal_engine import ColumnMapping
+        from core.tbd_tagger import add_counterpart_account
+
+        mapping = ColumnMapping(
+            date=config.date_col,
+            voucher_type="",
+            voucher_no=config.voucher_col,
+            debit=config.debit_col,
+            credit=config.credit_col,
+            account_code=config.account_code_col,
+            # 兑底取值列：优先一级科目，未映射时用科目名称
+            # （若数据带"报表科目"列，add_counterpart_account 会自动优先取它）
+            account_name=(
+                config.level1_col
+                if config.level1_col and config.level1_col in df.columns
+                else config.account_name_col
+            ),
+            abstract=config.abstract_col,
+        )
+        df = add_counterpart_account(df, log=lambda m: None, mapping=mapping)
+        if "对方科目" in df.columns:
+            df["__对方科目__"] = df["对方科目"].fillna("").astype(str)
+        else:
+            df["__对方科目__"] = ""
+
+    # 2c. 净额为 0 的行不进入抽查（借贷相抵或无金额，抽中无意义）
+    #     必须在对方科目计算之后：零净额行也要参与对方科目归集；
+    #     仅在借贷金额列都映射时生效——未映射时净额恒为 0，不能整体清空
+    if config.debit_col and config.credit_col:
+        df = df[df["__净额__"].abs() > 1e-9]
 
     # 3. 科目过滤
     mask = config.subject_filter.apply(
-        df, config.account_code_col, config.account_name_col
+        df, config.account_code_col, config.account_name_col,
+        level1_col=config.level1_col,
     )
     filtered = df[mask].copy()
 

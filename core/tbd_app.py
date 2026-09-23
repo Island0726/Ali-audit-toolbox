@@ -4,10 +4,11 @@
 TBD 四费表打标工具 - 桌面应用（v0.0.2, PySide6）
 =====================================================
 功能：
-  1. 上传 TBD 原始数据（xlsx，选文件夹或逐个添加）
+  1. 上传 TBD 原始数据（xlsx/csv，选文件夹或逐个添加）
   2. 上传/拖拽两张配比表（科目代码汇总表、法人公司名称索引表），支持"沿用上次"
   3. 输入板块名称、TBD期间，选择报表科目口径；可选按法人公司拆分
   4. 输出：用户指定目录，文件命名「{口径}_{板块}_打标后TBD/税务四费表/分月分项损益表_{期间}」
+  5. 打标完成后自动计算「对方科目」列（融入序时帐引擎，按公司代码+凭证分组）
 
 核心逻辑在 core/（tagger.py / splitter.py / config.py），零界面依赖。
 """
@@ -25,6 +26,7 @@ from PySide6.QtGui import QFont
 from PySide6.QtWidgets import (
     QAbstractItemView,
     QCheckBox,
+    QComboBox,
     QFileDialog,
     QGroupBox,
     QHBoxLayout,
@@ -34,7 +36,6 @@ from PySide6.QtWidgets import (
     QMessageBox,
     QProgressBar,
     QPushButton,
-    QComboBox,
     QTextEdit,
     QVBoxLayout,
     QWidget,
@@ -122,7 +123,7 @@ class TBDMainWidget(QWidget):
         outer.addWidget(info_box)
 
         # ---- ② TBD 原始数据 ----
-        data_box = QGroupBox("② TBD 原始数据（xlsx，支持选文件夹或逐个添加）")
+        data_box = QGroupBox("② TBD 原始数据（xlsx/csv，支持选文件夹或逐个添加）")
         data_layout = QVBoxLayout(data_box)
         data_layout.setContentsMargins(12, 10, 12, 10)
 
@@ -263,6 +264,7 @@ class TBDMainWidget(QWidget):
 
     def _browse_ratio(self, kind):
         from PySide6.QtWidgets import QFileDialog
+
         from core.tbd_config import get_last_dir, remember_last_dir
         # 用上次打开的目录作为起始位置；无记忆则从空（系统默认）开始
         start_dir = get_last_dir(kind) or ""
@@ -312,16 +314,18 @@ class TBDMainWidget(QWidget):
         path = QFileDialog.getExistingDirectory(self, "选择 TBD 数据文件夹")
         if not path:
             return
-        files = [p for p in Path(path).rglob("*.xlsx") if not p.name.startswith("~$")]
+        files = [p for p in Path(path).rglob("*")
+                 if p.suffix.lower() in (".xlsx", ".xlsm", ".csv")
+                 and not p.name.startswith("~$")]
         if not files:
-            QMessageBox.warning(self, "未找到文件", "该文件夹（含子目录）下未找到 xlsx 文件")
+            QMessageBox.warning(self, "未找到文件", "该文件夹（含子目录）下未找到 xlsx/csv 文件")
             return
         self._add_paths(files)
 
     def _add_files(self):
         paths, _ = QFileDialog.getOpenFileNames(
             self, "选择 TBD 数据文件", "",
-            "Excel 文件 (*.xlsx *.xlsm);;所有文件 (*)")
+            "数据文件 (*.xlsx *.xlsm *.csv);;所有文件 (*)")
         if paths:
             self._add_paths([Path(p) for p in paths])
 

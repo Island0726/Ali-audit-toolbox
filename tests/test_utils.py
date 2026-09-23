@@ -2,9 +2,13 @@
 from __future__ import annotations
 
 import pandas as pd
-import pytest
 
-from core.utils import sanitize_csv_cells, safe_name
+from core.utils import (
+    BANKFLOW_KEYWORD_TABLE,
+    auto_map_columns,
+    safe_name,
+    sanitize_csv_cells,
+)
 
 
 class TestSanitizeCSVCells:
@@ -23,6 +27,12 @@ class TestSanitizeCSVCells:
         out = sanitize_csv_cells(df)
         assert out["数值"].iloc[0] == -100.5
         assert out["数值"].iloc[2] == -3.14
+
+    def test_pandas_string_dtype_formula_prefix_sanitized(self):
+        """pandas StringDtype 列也必须消毒公式前缀。"""
+        df = pd.DataFrame({"文本": pd.Series(["=危险"], dtype="string")})
+        out = sanitize_csv_cells(df)
+        assert out["文本"].iloc[0] == "'=危险"
 
 
 class TestSafeName:
@@ -88,3 +98,127 @@ class TestDetectTbdHeaderRow:
         path = tmp_path / "tbd.csv"
         path.write_text("日期,凭证号,科目代码\n2024-01-01,P001,1001\n", encoding="utf-8")
         assert detect_tbd_header_row(path) == 0
+
+
+class TestAutoMapColumns:
+    """统一关键字索引表自动映射列（core.utils.auto_map_columns）"""
+
+    def test_basic_chinese_columns(self):
+        """常规中文序时帐列全部正确映射"""
+        cols = ["日期", "凭证编号", "科目代码", "科目名称", "摘要", "借方金额", "贷方金额"]
+        auto = auto_map_columns(cols, fields=[
+            "日期", "凭证号", "科目代码", "科目名称",
+            "摘要", "借方金额", "贷方金额",
+        ])
+        assert auto["日期"] == "日期"
+        assert auto["凭证号"] == "凭证编号"
+        assert auto["科目代码"] == "科目代码"
+        assert auto["科目名称"] == "科目名称"
+        assert auto["摘要"] == "摘要"
+        assert auto["借方金额"] == "借方金额"
+        assert auto["贷方金额"] == "贷方金额"
+
+    def test_code_column_not_stolen_by_name_field(self):
+        """回归测试：没有科目名称列时，科目名称字段不能抢走科目代码列。
+
+        旧版按列顺序优先，「科目代码」包含笼统关键词「科目」，会被
+        错误映射到科目名称字段上；新版关键字精确度优先 + 认领防重叠。
+        """
+        cols = ["科目代码", "日期", "借方", "贷方"]
+        auto = auto_map_columns(cols, fields=["日期", "科目代码", "科目名称", "借方金额", "贷方金额"])
+        assert auto["科目代码"] == "科目代码"
+        # 没有真正的名称列 → 科目名称字段不应出现在结果里
+        assert "科目名称" not in auto
+
+    def test_account_number_column_prefers_account_code(self):
+        """「科目编号」必须优先映射为科目代码，不能被凭证号的「编号」抢占。"""
+        auto = auto_map_columns(["科目编号"], fields=["凭证号", "科目代码"])
+        assert auto == {"科目代码": "科目编号"}
+
+    def test_specific_keyword_priority(self):
+        """精确关键词优先：一级科目列不会被科目名称字段错误认领"""
+        cols = ["一级科目", "科目代码", "日期", "借方", "贷方"]
+        auto = auto_map_columns(cols, fields=["日期", "科目代码", "科目名称", "一级科目"])
+        assert auto["一级科目"] == "一级科目"
+        assert auto["科目代码"] == "科目代码"
+        assert "科目名称" not in auto
+
+    def test_claim_prevents_overlap(self):
+        """任何两个字段都不会映射到同一列"""
+        cols = ["日期", "凭证类型", "凭证号", "科目代码", "科目名称", "摘要",
+                "借方金额", "贷方金额", "对方科目", "交易对手"]
+        auto = auto_map_columns(cols)
+        values = list(auto.values())
+        assert len(values) == len(set(values)), f"存在重复认领: {auto}"
+
+    def test_ali_journal_columns(self):
+        """阿里 Oracle 日记帐导出列（GL日期/单据编号/本币借项发生额等）"""
+        cols = ["GL日期", "单据编号", "科目代码", "会计科目描述",
+                "日记帐行说明", "本币借项发生额", "本币贷项发生额"]
+        auto = auto_map_columns(cols, fields=[
+            "日期", "凭证号", "科目代码", "科目名称", "摘要", "借方金额", "贷方金额",
+        ])
+        assert auto["日期"] == "GL日期"
+        assert auto["凭证号"] == "单据编号"
+        assert auto["科目名称"] == "会计科目描述"
+        assert auto["摘要"] == "日记帐行说明"
+        assert auto["借方金额"] == "本币借项发生额"
+        assert auto["贷方金额"] == "本币贷项发生额"
+
+    def test_english_columns_case_insensitive(self):
+        """英文列名大小写不敏感"""
+        cols = ["Date", "Voucher_No", "Account_Code", "Debit", "Credit"]
+        auto = auto_map_columns(cols, fields=["日期", "凭证号", "科目代码", "借方金额", "贷方金额"])
+        assert auto["日期"] == "Date"
+        assert auto["凭证号"] == "Voucher_No"
+        assert auto["科目代码"] == "Account_Code"
+
+    def test_bankflow_table(self):
+        """银行流水专用表：交易日期/收入/支出/对手识别"""
+        cols = ["交易日期", "收入金额", "支出金额", "对方户名", "摘要"]
+        auto = auto_map_columns(cols, keyword_table=BANKFLOW_KEYWORD_TABLE)
+        assert auto["日期"] == "交易日期"
+        assert auto["收入金额"] == "收入金额"
+        assert auto["支出金额"] == "支出金额"
+        assert auto["交易对手"] == "对方户名"
+
+    def test_no_match_returns_empty(self):
+        """完全不相关的列名 → 返回空结果，不报错"""
+        assert auto_map_columns(["foo", "bar"], fields=["日期", "借方金额"]) == {}
+
+    def test_riji_zhai_shuo_beats_generic_zhaiyao(self):
+        """回归测试：摘要字段优先命中精确的「日记帐行说明」列。
+
+        阿里日记帐同时有「日记帐摘要」和「日记帐行说明」两列时，
+        笼统关键词「摘要」不能因为列顺序靠前而抢先匹配错列。
+        """
+        cols = ["日记帐摘要", "日记帐行说明", "日期", "借方金额", "贷方金额"]
+        auto = auto_map_columns(cols, fields=["日期", "摘要", "借方金额", "贷方金额"])
+        assert auto["摘要"] == "日记帐行说明"
+
+    def test_only_riji_zhaiyao_still_matches(self):
+        """只有「日记帐摘要」列（无行说明）时，兜底关键词「摘要」仍能命中"""
+        auto = auto_map_columns(["日记帐摘要", "日期"], fields=["日期", "摘要"])
+        assert auto["摘要"] == "日记帐摘要"
+
+    def test_claims_each_column_only_once(self):
+        """科目代码应先认领代码列，科目名称不得重复使用该列。"""
+        mapped = auto_map_columns(["会计科目代码", "会计科目描述"],
+                                  fields=["科目代码", "科目名称"])
+        assert mapped == {"科目代码": "会计科目代码", "科目名称": "会计科目描述"}
+
+    def test_maps_ali_journal_columns(self):
+        """阿里序时账的常见列名应映射到预期标准字段。"""
+        mapped = auto_map_columns([
+            "GL日期", "单据编号", "会计科目代码", "会计科目描述",
+            "日记帐行说明", "本币借项发生额", "本币贷项发生额",
+        ], fields=["日期", "凭证号", "科目代码", "科目名称", "摘要", "借方金额", "贷方金额"])
+        assert mapped == {
+            "日期": "GL日期",
+            "凭证号": "单据编号",
+            "科目代码": "会计科目代码",
+            "科目名称": "会计科目描述",
+            "摘要": "日记帐行说明",
+            "借方金额": "本币借项发生额",
+            "贷方金额": "本币贷项发生额",
+        }

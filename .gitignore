@@ -9,3 +9,7 @@ __pycache__/
 backups/
 .mypy_cache/
 .ruff_cache/
+.pi/
+.context/
+.icloud/
+*_icloud/

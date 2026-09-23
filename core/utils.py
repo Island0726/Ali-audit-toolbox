@@ -177,6 +177,24 @@ def read_table_file(path: str, sheet: str | None = None, header_row: int = 0) ->
     return df
 
 
+def strip_illegal_excel_chars(df: pd.DataFrame) -> pd.DataFrame:
+    """移除 Excel/openpyxl 不接受的控制字符（CSV 数据常见，如 \x0b/\x0c）。
+
+    openpyxl 写入含这类字符的字符串会报 "xx cannot be used in worksheets"。
+    只处理字符串列，其他类型不受影响。
+    """
+    from openpyxl.cell.cell import ILLEGAL_CHARACTERS_RE
+
+    def _clean(v):
+        return ILLEGAL_CHARACTERS_RE.sub("", v) if isinstance(v, str) else v
+
+    out = df.copy()
+    for col in out.columns:
+        if out[col].dtype == object:  # 只处理字符串列
+            out[col] = out[col].map(_clean)
+    return out
+
+
 def sanitize_csv_cells(df: pd.DataFrame) -> pd.DataFrame:
     """CSV 公式注入防护：对以 = + @ 开头的非数值字符串加单引号前缀。
 
@@ -191,7 +209,8 @@ def sanitize_csv_cells(df: pd.DataFrame) -> pd.DataFrame:
 
     out = df.copy()
     for col in out.columns:
-        if out[col].dtype == object:  # 只处理字符串列
+        # 同时兼容传统 object 列和 pandas 的 StringDtype 列。
+        if pd.api.types.is_string_dtype(out[col]):
             out[col] = out[col].map(_fix)
     return out
 
@@ -205,3 +224,110 @@ def safe_name(name: str, fallback: str = "unnamed") -> str:
     cleaned = _re.sub(r'[\\/:*?"<>|\s]', "_", str(name))
     cleaned = cleaned.strip("_")
     return cleaned or fallback
+
+
+# ══════════════════════════════════════════════════════════════════
+# 统一列识别关键字索引表 + 自动映射函数
+# ══════════════════════════════════════════════════════════════════
+# 所有工具共用：序时帐处理、凭证抽查、阿里TBD对方科目、银行流水核对（序时帐侧）。
+# 写表约定（改表前必读）：
+#   1. 字段顺序 = 认领顺序：排在前面的字段先挑列，挑中的列不会再分给后面的字段，
+#      所以「科目代码」必须排在「科目名称」之前，防止笼统关键词重复命中同一列；
+#   2. 每个字段的关键词按「精确 → 笼统」排列：更具体的关键词（如「科目代码」）
+#      优先命中，笼统的关键词（如「代码」）只做兜底；
+#   3. 匹配规则：列名中「包含」关键词（不区分大小写）即算命中。
+COLUMN_KEYWORD_TABLE: dict[str, list[str]] = {
+    "日期": ["日期", "date"],
+    "凭证类型": ["凭证类型", "凭证种类", "类型", "类别", "kind", "type"],
+    "凭证号": ["凭证号", "凭证编号", "单据编号", "编号", "voucher_no", "no"],
+    "科目代码": [
+        "科目代码", "科目编码", "会计科目代码", "科目编号",
+        "账户编码", "总账编码", "account_code", "编码", "代码", "code",
+    ],
+    "科目名称": [
+        "科目名称", "会计科目描述", "账户名称", "总账科目",
+        "会计科目", "account_name", "name",
+    ],
+    "一级科目": ["一级科目", "一级", "报表科目", "打标"],
+    "对方科目": ["对方科目"],
+    "摘要": [
+        # 精确的专用列名放最前面：阿里日记帐的摘要列叫「日记帐行说明」，
+        # 如果文件里同时存在「日记帐摘要」等含「摘要」的列，
+        # 必须让更精确的关键词先命中，否则笼统的「摘要」会抢先匹配错列
+        "日记帐行说明", "摘要", "说明", "备注", "用途",
+        "abstract", "description", "memo",
+    ],
+    "借方金额": ["借方金额", "本币借项发生额", "借方", "debit", "dr"],
+    "贷方金额": ["贷方金额", "本币贷项发生额", "贷方", "credit", "cr"],
+    "交易对手": [
+        "交易对手", "对方户名", "对方单位", "对手", "往来单位",
+        "客商", "客户名称", "客户",
+    ],
+}
+
+# 银行流水专用关键字索引表（银行侧字段与序时帐不同，单独一张表）
+BANKFLOW_KEYWORD_TABLE: dict[str, list[str]] = {
+    "日期": ["交易日期", "交易时间", "日期", "date"],
+    "收入金额": ["收入", "贷方", "转入", "进账", "credit"],
+    "支出金额": ["支出", "借方", "转出", "出账", "debit"],
+    "交易对手": [
+        "对方户名", "对方单位", "交易对手", "对手", "客户名称",
+        "客户", "往来单位", "客商",
+    ],
+    "摘要": ["摘要", "备注", "用途"],
+}
+
+
+def auto_map_columns(
+    columns,
+    fields: list[str] | None = None,
+    keyword_table: dict[str, list[str]] | None = None,
+) -> dict[str, str]:
+    """按「关键字精确度优先」自动把列名映射到标准字段。
+
+    参数:
+        columns: 列名列表（直接传 DataFrame 的 df.columns 即可）
+        fields: 只匹配这些标准字段；None 表示匹配表中全部字段
+        keyword_table: 关键字索引表；None 用默认的 COLUMN_KEYWORD_TABLE
+    返回:
+        {标准字段: 命中的列名}；未命中的字段不出现在结果里。
+
+    匹配规则（解决「关键字互相包含导致错配」的问题）:
+        1. 先汇总所有候选匹配，再按「列名完全相等 → 关键词更长 → 关键字表顺序」排序；
+        2. 每个字段和每一列最多认领一次，避免两个标准字段映射到同一列；
+        3. 同等优先级时，按字段、关键词及原始列的顺序稳定选择。
+    """
+    table = keyword_table if keyword_table is not None else COLUMN_KEYWORD_TABLE
+    field_order = [f for f in table if fields is None or f in fields]
+    col_list = [str(c) for c in columns]
+    candidates: list[tuple[tuple[int, int, int, int, int], str, str]] = []
+
+    for field_index, field in enumerate(field_order):
+        for keyword_index, keyword in enumerate(table[field]):
+            keyword_lower = keyword.lower()
+            for column_index, column in enumerate(col_list):
+                column_lower = column.lower()
+                if keyword_lower not in column_lower:
+                    continue
+                # 完全相等优先；随后优先更具体（更长）的关键词。
+                priority = (
+                    0 if column_lower == keyword_lower else 1,
+                    -len(keyword_lower),
+                    field_index,
+                    keyword_index,
+                    column_index,
+                )
+                candidates.append((priority, field, column))
+
+    claimed_fields: set[str] = set()
+    claimed_columns: set[str] = set()
+    matches: dict[str, str] = {}
+    for _, field, column in sorted(candidates):
+        if field in claimed_fields or column in claimed_columns:
+            continue
+        matches[field] = column
+        claimed_fields.add(field)
+        claimed_columns.add(column)
+
+    # 调用方依然按关键字表中的标准字段顺序遍历结果，保持 UI 映射稳定。
+    return {field: matches[field] for field in field_order if field in matches}

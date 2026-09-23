@@ -345,6 +345,63 @@ def get_warning_bg_color() -> QColor:
     return QColor("#fff5e6")  # 浅橙
 
 
+def enable_table_copy(table):
+    """让只读预览表格支持快捷键和右键复制。"""
+    from PySide6.QtCore import QEvent, QObject
+    from PySide6.QtGui import QKeySequence
+    from PySide6.QtWidgets import QMenu
+
+    def selection_text(include_header: bool = False) -> str:
+        items = table.selectedItems()
+        if not items:
+            return ""
+        rows = sorted({item.row() for item in items})
+        columns = sorted({item.column() for item in items})
+        cells = {(item.row(), item.column()): item.text() for item in items}
+        lines = []
+        if include_header:
+            lines.append("\t".join(
+                table.horizontalHeaderItem(column).text()
+                if table.horizontalHeaderItem(column) else ""
+                for column in columns
+            ))
+        for row in rows:
+            lines.append("\t".join(cells.get((row, column), "") for column in columns))
+        return "\n".join(lines)
+
+    def copy_selection(include_header: bool = False) -> None:
+        text = selection_text(include_header)
+        if text:
+            QApplication.clipboard().setText(text)
+
+    class CopyFilter(QObject):
+        def eventFilter(self, obj, event):
+            if event.type() == QEvent.KeyPress and event.matches(QKeySequence.Copy):
+                copy_selection()
+                return True
+            return False
+
+    if getattr(table, "_copy_filter_installed", False):
+        return
+    table._copy_filter_installed = True
+    table.installEventFilter(CopyFilter(table))
+    table.setContextMenuPolicy(Qt.CustomContextMenu)
+
+    def show_copy_menu(pos):
+        if not table.selectedItems():
+            return
+        menu = QMenu(table)
+        copy_action = menu.addAction("复制")
+        header_action = menu.addAction("复制（含表头）")
+        action = menu.exec(table.viewport().mapToGlobal(pos))
+        if action is copy_action:
+            copy_selection()
+        elif action is header_action:
+            copy_selection(include_header=True)
+
+    table.customContextMenuRequested.connect(show_copy_menu)
+
+
 def populate_table(table, df, max_rows: int = 50, amount_col: str = ""):
     """填充 QTableWidget 预览表格（公共函数）
 

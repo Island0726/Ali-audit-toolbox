@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import os
+import re
 
 import pandas as pd
 from PySide6.QtCore import QSettings, Qt, QTimer, Signal
@@ -38,8 +39,11 @@ from core.sample_engine import (
     execute_sampling,
 )
 from core.sheet_selector import SheetSelector
-from core.theme import PRIMARY_BUTTON_STYLE
-from core.utils import find_best_sheet, smart_header_row
+from core.theme import PRIMARY_BUTTON_STYLE, enable_table_copy
+from core.utils import auto_map_columns, find_best_sheet, smart_header_row
+
+# 数据库预览加载的固定行数上限：无界 SELECT 可能拉爆内存，预览只需要列映射信息
+DB_LOAD_LIMIT = 100_000
 
 
 class SecurePasswordEdit(QLineEdit):
@@ -139,12 +143,21 @@ class SampleTool(QWidget):
         self.db_password = SecurePasswordEdit()
         self.db_save_pwd = QCheckBox("保存密码")
         self.db_save_pwd.setToolTip("密码明文保存在本地配置中")
+        # 「清除已存密码」按钮（应对措施 #6 可选项）：一键删除本地配置里保存的密码
+        self.btn_clear_pwd = QPushButton("清除已存密码")
+        self.btn_clear_pwd.clicked.connect(self._on_clear_saved_password)
         self.db_database = QLineEdit("")
         self.db_database.setPlaceholderText("输入数据库名后点 [连接]")
         self.db_table = QComboBox()
         self.db_table.setEnabled(False)
         self.db_where = QLineEdit("")
         self.db_where.setPlaceholderText("可选: WHERE 过滤条件（如 date >= '2025-01-01'）")
+        # 风险提示（应对措施 #7）：WHERE 条件是「高级用户功能」，会原样拼进 SQL，
+        # 仅限内网审计库使用，不做转义是为了保留审计人员自由过滤的灵活性
+        self.db_where.setToolTip(
+            "高级用户功能：条件会原样拼入 SQL，请仅输入自己能看懂的过滤条件\n"
+            "本工具仅建议连接内网审计数据库"
+        )
         self.btn_db_test = QPushButton("测试连接")
         self.btn_db_test.clicked.connect(self._on_db_test)
         self.btn_db_test.setStyleSheet(PRIMARY_BUTTON_STYLE)
@@ -164,6 +177,7 @@ class SampleTool(QWidget):
         db_page_layout.addWidget(QLabel("密码:"), 1, 2)
         db_page_layout.addWidget(self.db_password, 1, 3)
         db_page_layout.addWidget(self.db_save_pwd, 1, 4)
+        db_page_layout.addWidget(self.btn_clear_pwd, 1, 5)
         db_page_layout.addWidget(QLabel("数据库:"), 2, 0)
         db_page_layout.addWidget(self.db_database, 2, 1)
         db_page_layout.addWidget(self.btn_db_test, 2, 2, 1, -1)
@@ -243,9 +257,11 @@ class SampleTool(QWidget):
                                   ("ratio", "按比例"),
                                   ("extreme", "两端抽样"),
                                   ("full", "全量"),
-                                  ("cutoff", "截止测试")]:
+                                  ("cutoff", "截止测试"),
+                                  ("stratified", "分层抽样")]:
             rb = QRadioButton(label)
-            self.rule_mode_group.addButton(rb, ["amount", "date", "ratio", "extreme", "full", "cutoff"].index(mode_id))
+            self.rule_mode_group.addButton(
+                rb, ["amount", "date", "ratio", "extreme", "full", "cutoff", "stratified"].index(mode_id))
             rule_mode_row.addWidget(rb)
         self.rule_mode_group.button(0).setChecked(True)
         rule_mode_row.addStretch()
@@ -324,6 +340,41 @@ class SampleTool(QWidget):
         cutoff_layout.addRow(cutoff_hint)
         self.rule_params_stack.addWidget(cutoff_widget)
 
+        # 分层抽样 (idx 6) — 5 个金额层级，每层起止金额 + 抽样数量
+        strat_widget = QWidget()
+        strat_v = QVBoxLayout(strat_widget)
+        strat_grid = QGridLayout()
+        for j, h in enumerate(["层级", "起 (≥)", "止 (≤)", "抽样数量"]):
+            strat_grid.addWidget(QLabel(h), 0, j)
+        self.strat_starts: list[QLineEdit] = []
+        self.strat_ends: list[QLineEdit] = []
+        self.strat_counts: list[QLineEdit] = []
+        for i in range(5):
+            strat_grid.addWidget(QLabel(f"第{i + 1}层"), i + 1, 0)
+            w_start, w_end, w_count = QLineEdit(), QLineEdit(), QLineEdit()
+            w_start.setPlaceholderText("金额下限，如 1000")
+            w_end.setPlaceholderText("金额上限，如 5000")
+            w_count.setPlaceholderText("笔数，如 10")
+            self.strat_starts.append(w_start)
+            self.strat_ends.append(w_end)
+            self.strat_counts.append(w_count)
+            strat_grid.addWidget(w_start, i + 1, 1)
+            strat_grid.addWidget(w_end, i + 1, 2)
+            strat_grid.addWidget(w_count, i + 1, 3)
+        strat_v.addLayout(strat_grid)
+        self.strat_pick_group = QButtonGroup()
+        self.rb_strat_random = QRadioButton("每层随机抽取（每次运行结果不同）")
+        self.rb_strat_topn = QRadioButton("每层按金额从大到小取前 N 笔")
+        self.strat_pick_group.addButton(self.rb_strat_random, 0)
+        self.strat_pick_group.addButton(self.rb_strat_topn, 1)
+        self.rb_strat_random.setChecked(True)
+        strat_v.addWidget(self.rb_strat_random)
+        strat_v.addWidget(self.rb_strat_topn)
+        strat_hint = QLabel("金额按净额绝对值匹配（区间含起止）；起止留空的层跳过；层外凭证不抽")
+        strat_hint.setStyleSheet("color: #888;")
+        strat_v.addWidget(strat_hint)
+        self.rule_params_stack.addWidget(strat_widget)
+
         self.rule_mode_group.idClicked.connect(self.rule_params_stack.setCurrentIndex)
         rule_layout.addWidget(self.rule_params_stack)
         left_inner.addWidget(rule_group)
@@ -356,6 +407,7 @@ class SampleTool(QWidget):
         right_layout.addWidget(QLabel("抽查结果预览（前 50 行）:"))
         self.preview_table = QTableWidget()
         self.preview_table.setEditTriggers(QTableWidget.NoEditTriggers)
+        enable_table_copy(self.preview_table)  # 支持选中复制（Ctrl+C / 右键）
         self.preview_table.setAlternatingRowColors(True)
         self.preview_table.setWordWrap(True)
         self.preview_table.verticalHeader().setSectionResizeMode(QHeaderView.ResizeToContents)
@@ -405,11 +457,17 @@ class SampleTool(QWidget):
         else:
             s.remove("db_password")
             s.setValue("db_save_pwd", "false")
-        s.setValue("db_port", self.db_port.text().strip())
-        s.setValue("db_user", self.db_user.text().strip())
-        s.setValue("db_database", self.db_database.text().strip())
-        s.setValue("db_where", self.db_where.text().strip())
-        s.setValue("db_table", self.db_table.currentText())
+        # 注意：上面 5 个非敏感字段已在前半段保存过，这里不再重复写一遍
+        # （修复应对措施 #15：原代码在此处重复保存，属于死代码，已删除）
+
+    def _on_clear_saved_password(self) -> None:
+        """清除本地已保存的数据库密码（应对措施 #6 可选功能）"""
+        # 从本地配置中删除密码，同时取消「保存密码」勾选并清空输入框，
+        # 保证界面状态和本地配置保持一致，不会下次又被误存回去
+        self._settings.remove("db_password")
+        self.db_save_pwd.setChecked(False)
+        self.db_password.clear()
+        self.status_message.emit("已清除本地保存的数据库密码")
 
     def _on_db_test(self) -> None:
         """测试数据库连接"""
@@ -448,18 +506,27 @@ class SampleTool(QWidget):
         if not table:
             QMessageBox.warning(self, "提示", "请选择表名")
             return
+        # 表名安全校验（应对措施 #7）：表名会直接拼进 SQL 的反引号里，
+        # 禁止出现反引号、分号、SQL 注释符等可能「跳出」反引号、破坏 SQL 结构的字符。
+        # 中文表名在 MySQL 里是合法的，所以只拦危险字符，不限制中英文。
+        if re.search(r"[`;]|--|/\*|\*/", table):
+            QMessageBox.warning(self, "提示", "表名包含不允许的字符（` ; -- /*），请重新选择")
+            return
         try:
             where = self.db_where.text().strip()
+            # 说明（应对措施 #7）：表名已做危险字符校验；WHERE 条件原样透传，
+            # 保留审计人员自由写过滤条件的灵活性（界面已有「高级用户功能」提示）
             sql = f"SELECT * FROM `{table}`"
             if where:
                 sql += f" WHERE {where}"
+            sql += f" LIMIT {DB_LOAD_LIMIT}"
             df = self._db_conn.query(sql)
             if df.empty:
                 QMessageBox.warning(self, "提示", "查询结果为空")
                 return
             self._df = df
             self.file_path.setText(f"{self.db_database.text()}.{table}")
-            self.label_file.setText(f"已加载 {len(df)} 行")
+            self.label_file.setText(f"已加载 {len(df)} 行（上限 {DB_LOAD_LIMIT:,} 行）")
 
             self._populate_column_combos(df)
             self._auto_map_columns(df)
@@ -548,24 +615,19 @@ class SampleTool(QWidget):
         self.load_file(path)
 
     def _auto_map_columns(self, df: pd.DataFrame) -> None:
-        KEYWORDS = {
-            "日期列": ["日期", "凭证日期", "记账日期", "GL日期"],
-            "凭证号列": ["凭证号", "凭证编号", "编号", "单据编号"],
-            "科目代码列": ["科目代码", "科目编码", "科目编号", "会计科目代码"],
-            "科目名称列": ["科目名称", "科目", "会计科目描述"],
-            "一级科目列": ["一级科目", "一级", "打标"],
-            "摘要列": ["摘要", "说明", "备注", "日记帐行说明"],
-            "借方金额列": ["借方", "借方金额", "本币借项发生额"],
-            "贷方金额列": ["贷方", "贷方金额", "本币贷项发生额"],
-        }
-        cols = list(df.columns)
-        for field, kws in KEYWORDS.items():
-            combo = self.mappers[field]
-            for col in cols:
-                if any(kw in col for kw in kws):
-                    idx = cols.index(col) + 1
-                    combo.setCurrentIndex(idx)
-                    break
+        """按统一关键字索引表自动映射列（关键字精确度优先，表在 core/utils.py）
+
+        比旧版「列顺序优先」更稳：像「科目代码」列不会再被笼统关键词
+        「科目」错误地映射到科目名称列上。
+        """
+        auto = auto_map_columns(df.columns, fields=[
+            "日期", "凭证号", "科目代码", "科目名称",
+            "一级科目", "摘要", "借方金额", "贷方金额",
+        ])
+        col_list = list(df.columns)
+        for field, col in auto.items():
+            # 下拉框第 0 项是「(未选择)」，真实列从下标 1 开始，所以 +1
+            self.mappers[f"{field}列"].setCurrentIndex(col_list.index(col) + 1)
 
     def _on_subj_input_changed(self) -> None:
         """打字时启动防抖计时器，避免每按键都查询"""
@@ -596,7 +658,9 @@ class SampleTool(QWidget):
                 self.label_subj_preview.setText("请先配置科目代码列")
                 return
             name_col = name_col if name_col != "(未选择)" else code_col
-            mask = f.apply(self._df, code_col, name_col)
+            lv1 = self.mappers["一级科目列"].currentText()
+            lv1 = "" if lv1 in ("", "(未选择)") else lv1
+            mask = f.apply(self._df, code_col, name_col, level1_col=lv1)
             n = mask.sum()
             self.label_subj_preview.setText(f"命中 {n} 行（{len(self._df) - n} 行被排除）")
         except Exception as e:
@@ -626,7 +690,7 @@ class SampleTool(QWidget):
         # 构建抽样规则
         rule_mode_id = self.rule_mode_group.checkedId()
         rule_mode_map = {0: "amount", 1: "date", 2: "ratio",
-                          3: "extreme", 4: "full", 5: "cutoff"}
+                          3: "extreme", 4: "full", 5: "cutoff", 6: "stratified"}
         rule_mode = rule_mode_map[rule_mode_id]
 
         try:
@@ -662,6 +726,18 @@ class SampleTool(QWidget):
                     "fill_mode": fill_mode,
                     "fill_value": fill_val,
                 }
+            elif rule_mode == "stratified":
+                tiers = []
+                for i in range(5):
+                    tiers.append({
+                        "start": self.strat_starts[i].text().strip(),
+                        "end": self.strat_ends[i].text().strip(),
+                        "count": self.strat_counts[i].text().strip(),
+                    })
+                params = {
+                    "tiers": tiers,
+                    "pick_mode": "top_n" if self.rb_strat_topn.isChecked() else "random",
+                }
             else:
                 params = {}
             sample_rule = build_sample_rule(rule_mode, params)
@@ -690,8 +766,10 @@ class SampleTool(QWidget):
             self._populate_preview(result)
             self.btn_save.setEnabled(True)
 
+            lv1_run = cols.get("一级科目列", "")
+            lv1_run = "" if lv1_run in ("", "(未选择)") else lv1_run
             summary = (
-                f"科目过滤后: {len(self._df[subj_filter.apply(self._df, cols['科目代码列'], cols['科目名称列'])])} 行\n"
+                f"科目过滤后: {len(self._df[subj_filter.apply(self._df, cols['科目代码列'], cols['科目名称列'], level1_col=lv1_run)])} 行\n"
                 f"抽样规则: {rule_mode}\n"
                 f"抽查结果: {len(result)} 行"
             )
