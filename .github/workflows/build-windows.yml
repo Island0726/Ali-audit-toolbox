@@ -9,6 +9,8 @@ on:
 jobs:
   build:
     runs-on: windows-latest
+    permissions:
+      contents: write   # 允许创建 GitHub Release 并附加 exe
     steps:
       - uses: actions/checkout@v4
 
