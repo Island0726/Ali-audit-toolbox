@@ -3,3 +3,4 @@ pytest>=7.0.0
 ruff>=0.4
 mypy>=1.8
 pyinstaller>=6.5
+pytest-cov>=4.0  # 覆盖率统计（P2-8），配合 pyproject 的 coverage 配置使用

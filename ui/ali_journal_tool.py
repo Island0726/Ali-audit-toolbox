@@ -8,7 +8,7 @@ from __future__ import annotations
 import os
 
 import pandas as pd
-from PySide6.QtCore import Qt, Signal
+from PySide6.QtCore import Qt, QThread, Signal
 from PySide6.QtWidgets import (
     QComboBox,
     QFileDialog,
@@ -31,6 +31,7 @@ from core.sheet_selector import SheetSelector
 from core.tbd_tagger import add_counterpart_account
 from core.theme import PRIMARY_BUTTON_STYLE, enable_table_copy
 from core.utils import auto_map_columns, find_best_sheet, smart_header_row
+from ui._worker_base import WorkerThread
 
 
 class AliCounterpartTool(QWidget):
@@ -42,6 +43,12 @@ class AliCounterpartTool(QWidget):
         super().__init__(parent)
         self._engine = JournalEngine()
         self._df: pd.DataFrame | None = None
+        self._worker: WorkerThread | None = None
+        self._busy = False
+        self._worker_handled = False
+        self._worker_success = None
+        self._worker_error = None
+        self._worker_done = None
         self._setup_ui()
 
     def _setup_ui(self) -> None:
@@ -126,6 +133,8 @@ class AliCounterpartTool(QWidget):
         layout.addWidget(splitter, 1)
 
     def handle_dropped_file(self, path: str) -> None:
+        if self._busy:
+            return
         if os.path.isdir(path):
             QMessageBox.information(self, "提示", "请拖入 Excel/CSV 文件")
             return
@@ -135,6 +144,8 @@ class AliCounterpartTool(QWidget):
         self._load_file(path)
 
     def _on_load_file(self) -> None:
+        if self._busy:
+            return
         path, _ = QFileDialog.getOpenFileName(
             self, "选择序时帐", "",
             "Excel 文件 (*.xlsx *.xls *.xlsm *.csv)"
@@ -148,10 +159,14 @@ class AliCounterpartTool(QWidget):
             self._load_file(path)
 
     def _on_sheet_changed(self, sheet_name: str) -> None:
+        if self._busy:
+            return
         if self.file_path.text() and sheet_name:
             self._load_file(self.file_path.text(), sheet=sheet_name)
 
     def _load_file(self, path: str, sheet: str | None = None) -> None:
+        if self._busy:
+            return
         header_row = smart_header_row(path, sheet_name=sheet)
         try:
             if path.lower().endswith(('.xlsx', '.xls', '.xlsm')):
@@ -209,6 +224,8 @@ class AliCounterpartTool(QWidget):
             self.mappers[f"{field}列"].setCurrentIndex(col_list.index(col) + 1)
 
     def _on_run(self) -> None:
+        if self._busy:
+            return
         if self._df is None:
             QMessageBox.warning(self, "提示", "请先加载序时帐文件")
             return
@@ -229,29 +246,43 @@ class AliCounterpartTool(QWidget):
             abstract=cols["摘要列"],
         )
 
-        log_lines: list[str] = []
-        try:
+        # 数据先复制一份，worker 不读 self._df，也不碰任何控件。
+        data = self._df.copy()
+        self.status_message.emit("正在计算对方科目...")
+
+        def calculate():
             # 与打标流程共用同一口径：报表科目优先、按公司代码分组、金额子组等
-            result_df = add_counterpart_account(self._df.copy(), log=log_lines.append, mapping=mapping)
-        except Exception as e:
-            QMessageBox.critical(self, "计算失败", str(e))
-            return
+            log_lines: list[str] = []
+            result_df = add_counterpart_account(
+                data, log=log_lines.append, mapping=mapping
+            )
+            return result_df, log_lines
 
-        if "对方科目" not in result_df.columns:
-            QMessageBox.warning(self, "无法计算", "\n".join(log_lines) or "数据缺少必要列")
-            return
+        def on_calculated(payload) -> None:
+            result_df, log_lines = payload
+            if "对方科目" not in result_df.columns:
+                QMessageBox.warning(
+                    self, "无法计算", "\n".join(log_lines) or "数据缺少必要列"
+                )
+                return
 
-        self._result_df = result_df
-        self._populate_preview(self._result_df)
-        self.btn_save.setEnabled(True)
+            self._result_df = result_df
+            self._populate_preview(self._result_df)
 
-        empty = int((self._result_df["对方科目"] == "").sum())
-        self.summary_view.setText(
-            "\n".join(log_lines)
-            + f"\n共 {len(self._result_df)} 行，其中对方科目为空 {empty} 行"
-        )
-        self.status_message.emit(
-            f"对方科目计算完成: {len(self._result_df)} 行"
+            empty = int((self._result_df["对方科目"] == "").sum())
+            self.summary_view.setText(
+                "\n".join(log_lines)
+                + f"\n共 {len(self._result_df)} 行，其中对方科目为空 {empty} 行"
+            )
+            self.status_message.emit(
+                f"对方科目计算完成: {len(self._result_df)} 行"
+            )
+            self._refresh_actions()
+
+        self._start_worker(
+            calculate,
+            on_calculated,
+            lambda message: QMessageBox.critical(self, "计算失败", message),
         )
 
     def _populate_preview(self, df: pd.DataFrame) -> None:
@@ -259,6 +290,8 @@ class AliCounterpartTool(QWidget):
         populate_table(self.preview_table, df, max_rows=50)
 
     def _on_save(self) -> None:
+        if self._busy:
+            return
         if not hasattr(self, "_result_df") or self._result_df is None:
             return
         save_path, selected_filter = QFileDialog.getSaveFileName(
@@ -276,8 +309,128 @@ class AliCounterpartTool(QWidget):
                 from core.utils import sanitize_csv_cells
                 sanitize_csv_cells(self._result_df).to_csv(save_path, index=False, encoding="utf-8-sig")
             else:
-                self._result_df.to_excel(save_path, index=False)
+                # 原子写 + 公式注入防护（P2-5）
+                from core.utils import write_dataframe_atomic
+                write_dataframe_atomic(self._result_df, save_path)
             self.status_message.emit(f"已保存到: {os.path.basename(save_path)}")
             QMessageBox.information(self, "保存成功", f"已保存 {len(self._result_df)} 行到:\n{save_path}")
         except Exception as e:
             QMessageBox.critical(self, "错误", f"保存失败:\n{e}")
+
+    # ── 后台任务公共方法 ──
+
+    def _start_worker(self, operation, on_success, on_error=None, on_finish=None) -> bool:
+        """启动后台任务；同一时间只允许一个。"""
+        if self._busy:
+            return False
+        self._busy = True
+        self._worker_handled = False
+        self._worker_success = on_success
+        self._worker_error = on_error
+        self._worker_done = on_finish
+        self._refresh_actions()
+
+        state: dict = {"done": False, "result": None, "error": None}  # value 混合 bool/None/str
+
+        def operation_with_state():
+            # 包一层记录结果，方便没有事件循环时同步取回。
+            try:
+                value = operation()
+            except Exception as exc:
+                state["done"] = True
+                state["error"] = str(exc)
+                raise
+            state["done"] = True
+            state["result"] = value
+            return value
+
+        worker = WorkerThread(operation_with_state)
+        self._worker = worker
+        worker.succeeded.connect(self._on_worker_succeeded)
+        worker.failed.connect(self._on_worker_failed)
+        worker.finished.connect(self._on_worker_finished)
+        worker.finished.connect(worker.deleteLater)
+        worker.start()
+
+        # 正式界面有事件循环，这里不会等待；脚本/测试直接调用时最多等 20ms，
+        # 让很快完成的任务能立刻拿到结果，慢任务仍然在后台继续跑。
+        if QThread.currentThread().loopLevel() == 0 and worker.wait(20) and state["done"]:
+            self._deliver_worker_result(worker, state)
+        return True
+
+    def _on_worker_succeeded(self, result) -> None:
+        worker = self.sender()
+        if worker is not self._worker or self._worker_handled:
+            return
+        self._worker_handled = True
+        callback = self._worker_success
+        if callback is not None:
+            try:
+                callback(result)
+            except Exception as exc:
+                QMessageBox.critical(self, "错误", f"处理结果失败:\n{exc}")
+        self._finish_worker(worker)
+
+    def _on_worker_failed(self, message: str) -> None:
+        worker = self.sender()
+        if worker is not self._worker or self._worker_handled:
+            return
+        self._worker_handled = True
+        callback = self._worker_error
+        if callback is not None:
+            callback(message)
+        else:
+            QMessageBox.critical(self, "错误", message)
+        self._finish_worker(worker)
+
+    def _on_worker_finished(self) -> None:
+        """兜底：成功/失败槽都没处理时，至少把界面恢复可操作。"""
+        worker = self.sender()
+        if worker is self._worker and not self._worker_handled:
+            self._finish_worker(worker)
+
+    def _deliver_worker_result(self, worker, state: dict) -> None:
+        """没有事件循环时，在主线程手动交付已经完成的结果。"""
+        if worker is not self._worker or self._worker_handled:
+            return
+        self._worker_handled = True
+        if state["error"] is not None:
+            callback = self._worker_error
+            if callback is not None:
+                callback(state["error"])
+            else:
+                QMessageBox.critical(self, "错误", state["error"])
+        else:
+            callback = self._worker_success
+            if callback is not None:
+                try:
+                    callback(state["result"])
+                except Exception as exc:
+                    QMessageBox.critical(self, "错误", f"处理结果失败:\n{exc}")
+        self._finish_worker(worker)
+
+    def _finish_worker(self, worker) -> None:  # worker 来自 sender()，只需 is 比较，不调用其方法
+        """只清理当前任务；回调里若又启动新任务，不能误清掉新任务。"""
+        if worker is not self._worker:
+            return
+        finish = self._worker_done
+        self._worker = None
+        self._busy = False
+        self._worker_handled = False
+        self._worker_success = None
+        self._worker_error = None
+        self._worker_done = None
+        self._refresh_actions()
+        if finish is not None:
+            finish()
+
+    def _refresh_actions(self) -> None:
+        """按 busy 状态统一刷新按钮，避免漏恢复。"""
+        busy = self._busy
+        has_result = getattr(self, "_result_df", None) is not None
+        self.btn_run.setEnabled(not busy)
+        self.btn_save.setEnabled(not busy and has_result)
+        self.btn_file.setEnabled(not busy)
+        self.file_sheet.setEnabled(not busy)
+        for combo in self.mappers.values():
+            combo.setEnabled(not busy)

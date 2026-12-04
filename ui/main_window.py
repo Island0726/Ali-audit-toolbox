@@ -24,6 +24,7 @@ from PySide6.QtWidgets import (
 )
 
 from core.theme import ThemeMode, theme_manager
+from ui.aging_tool import AgingTool
 from ui.ali_journal_tool import AliCounterpartTool
 from ui.bankflow_tool import BankflowTool
 from ui.journal_tool import JournalTool
@@ -53,6 +54,7 @@ class MainWindow(QMainWindow):
         self._tools: list[_ToolDef] = [
             {"name": "批量修改文件名", "icon": "📝", "widget": RenameTool},
             {"name": "序时帐处理", "icon": "📋", "widget": JournalTool},
+            {"name": "账龄分析", "icon": "⏳", "widget": AgingTool},
             {"name": "阿里TBD打标", "icon": "🏷️", "widget": TBDTool},
             {"name": "阿里TBD对方科目", "icon": "🔀", "widget": AliCounterpartTool},
             {"name": "阿里TBD合并汇总", "icon": "🧩", "widget": TBDMergeTool},

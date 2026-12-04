@@ -41,9 +41,10 @@ from core.sample_engine import (
 from core.sheet_selector import SheetSelector
 from core.theme import PRIMARY_BUTTON_STYLE, enable_table_copy
 from core.utils import auto_map_columns, find_best_sheet, smart_header_row
+from ui._worker_base import WorkerThread
 
 # 数据库预览加载的固定行数上限：无界 SELECT 可能拉爆内存，预览只需要列映射信息
-DB_LOAD_LIMIT = 100_000
+DB_LOAD_LIMIT = 20_000
 
 
 class SecurePasswordEdit(QLineEdit):
@@ -72,6 +73,7 @@ class SampleTool(QWidget):
         super().__init__(parent)
         self._engine = JournalEngine()
         self._df: pd.DataFrame | None = None
+        self._db_worker: WorkerThread | None = None
         self._settings = QSettings("AuditToolbox", "SampleTool")
         self._setup_ui()
         self._load_db_config()
@@ -143,6 +145,8 @@ class SampleTool(QWidget):
         self.db_password = SecurePasswordEdit()
         self.db_save_pwd = QCheckBox("保存密码")
         self.db_save_pwd.setToolTip("密码明文保存在本地配置中")
+        # P2-2：勾选时弹出明文存储风险确认（tooltip 需悬停才可见，不够醒目）
+        self.db_save_pwd.toggled.connect(self._on_save_pwd_toggled)
         # 「清除已存密码」按钮（应对措施 #6 可选项）：一键删除本地配置里保存的密码
         self.btn_clear_pwd = QPushButton("清除已存密码")
         self.btn_clear_pwd.clicked.connect(self._on_clear_saved_password)
@@ -317,6 +321,17 @@ class SampleTool(QWidget):
         extreme_layout.addRow("最大N笔:", self.extreme_top)
         extreme_layout.addRow("最小N笔:", self.extreme_bottom)
         extreme_layout.addRow("剩余:", fill_row)
+        self.extreme_value_group = QButtonGroup()
+        self.rb_ext_abs = QRadioButton("按净额绝对值")
+        self.rb_ext_signed = QRadioButton("正负分开取（正数最大N笔 + 负数最小N笔，不足全取）")
+        self.extreme_value_group.addButton(self.rb_ext_abs, 0)
+        self.extreme_value_group.addButton(self.rb_ext_signed, 1)
+        self.rb_ext_abs.setChecked(True)
+        value_row = QHBoxLayout()
+        value_row.addWidget(self.rb_ext_abs)
+        value_row.addWidget(self.rb_ext_signed)
+        value_row.addStretch()
+        extreme_layout.addRow("排序口径:", value_row)
         self.rule_params_stack.addWidget(extreme_widget)
 
         # 全量 (idx 4)
@@ -437,7 +452,10 @@ class SampleTool(QWidget):
         self.db_where.setText(str(s.value("db_where", "")))
         # 密码：仅当用户选择保存时才恢复
         save_pwd = str(s.value("db_save_pwd", "false"))
+        # 恢复上次的勾选状态时不能触发确认弹窗（那是启动加载，不是用户主动勾选）
+        self.db_save_pwd.blockSignals(True)
         self.db_save_pwd.setChecked(save_pwd == "true")
+        self.db_save_pwd.blockSignals(False)
         if save_pwd == "true":
             self.db_password.setText(str(s.value("db_password", "")))
 
@@ -469,6 +487,26 @@ class SampleTool(QWidget):
         self.db_password.clear()
         self.status_message.emit("已清除本地保存的数据库密码")
 
+    def _on_save_pwd_toggled(self, checked: bool) -> None:
+        """勾选「保存密码」时弹出明文存储风险确认（P2-2）。
+
+        密码会以明文写进 QSettings（macOS 是 plist 文件，其他用户可读），
+        光放在 tooltip 里不够醒目，所以勾选时明确让用户确认一次。
+        """
+        if not checked:
+            return  # 取消勾选不需要确认
+        ret = QMessageBox.warning(
+            self, "明文存储风险",
+            "密码将以明文保存在本机配置文件中（macOS 为 plist，其他用户可读）。\n\n"
+            "建议仅在私人电脑上使用，或每次手动输入密码。\n\n确定要保存密码吗？",
+            QMessageBox.Ok | QMessageBox.Cancel,
+        )
+        if ret != QMessageBox.Ok:
+            # 用户取消：撤销勾选，且不再触发本槽（避免递归弹窗）
+            self.db_save_pwd.blockSignals(True)
+            self.db_save_pwd.setChecked(False)
+            self.db_save_pwd.blockSignals(False)
+
     def _on_db_test(self) -> None:
         """测试数据库连接"""
         cfg = DBConfig(
@@ -498,9 +536,12 @@ class SampleTool(QWidget):
             self.btn_db_load.setEnabled(False)
 
     def _on_db_load(self) -> None:
-        """从数据库加载预览（100 行），完整数据在执行抽样式载入"""
+        """后台加载数据库预览，只查询用户已经映射的列。"""
         if not hasattr(self, "_db_conn"):
             QMessageBox.warning(self, "提示", "请先测试连接")
+            return
+        if self._db_worker is not None:
+            self.label_db_status.setText("数据库预览正在加载，请稍候...")
             return
         table = self.db_table.currentText()
         if not table:
@@ -512,28 +553,81 @@ class SampleTool(QWidget):
         if re.search(r"[`;]|--|/\*|\*/", table):
             QMessageBox.warning(self, "提示", "表名包含不允许的字符（` ; -- /*），请重新选择")
             return
+
+        # 只选择已映射的列；一个都没选时保留原行为，读取全部列供用户映射
+        selected_columns = list(dict.fromkeys(
+            combo.currentText()
+            for combo in self.mappers.values()
+            if combo.currentText() and combo.currentText() != "(未选择)"
+        ))
+        if selected_columns:
+            # 列名来自下拉框；反引号翻倍可避免特殊列名破坏 SQL 结构
+            projection = ", ".join(
+                f"`{column.replace('`', '``')}`" for column in selected_columns
+            )
+        else:
+            projection = "*"
+        where = self.db_where.text().strip()
+        # 说明（应对措施 #7）：表名已做危险字符校验；WHERE 条件原样透传，
+        # 保留审计人员自由写过滤条件的灵活性（界面已有「高级用户功能」提示）
+        sql = f"SELECT {projection} FROM `{table}`"
+        if where:
+            sql += f" WHERE {where}"
+        sql += f" LIMIT {DB_LOAD_LIMIT}"
+
+        # 主线程先捕获查询参数，后台线程只执行查询，不接触任何控件
+        db_conn = self._db_conn
+        database = self.db_database.text().strip()
+        self.label_db_status.setText(
+            f"⏳ 正在加载数据库预览（最多 {DB_LOAD_LIMIT:,} 行），可能耗时，请稍候..."
+        )
+        self.label_file.setText(
+            f"正在加载数据库预览（现上限 {DB_LOAD_LIMIT:,} 行，原上限 100,000 行）"
+        )
+        self.btn_db_load.setEnabled(False)
+        self.btn_db_test.setEnabled(False)
+        worker = WorkerThread(lambda: (db_conn.query(sql), database, table))
+        worker.succeeded.connect(self._on_db_load_done)
+        worker.failed.connect(self._on_db_load_failed)
+        worker.finished.connect(worker.deleteLater)
+        self._db_worker = worker
+        worker.start()
+        # 快速查询最多等 20ms；慢查询立即交回界面线程，避免长时间假死
+        worker.wait(20)
+
+    def _on_db_load_done(self, payload) -> None:
+        """在主线程接收查询结果并刷新控件。"""
+        self._db_worker = None
+        self.btn_db_test.setEnabled(True)
+        self.btn_db_load.setEnabled(True)
+        df, database, table = payload
         try:
-            where = self.db_where.text().strip()
-            # 说明（应对措施 #7）：表名已做危险字符校验；WHERE 条件原样透传，
-            # 保留审计人员自由写过滤条件的灵活性（界面已有「高级用户功能」提示）
-            sql = f"SELECT * FROM `{table}`"
-            if where:
-                sql += f" WHERE {where}"
-            sql += f" LIMIT {DB_LOAD_LIMIT}"
-            df = self._db_conn.query(sql)
             if df.empty:
+                self.label_db_status.setText("查询结果为空")
                 QMessageBox.warning(self, "提示", "查询结果为空")
                 return
             self._df = df
-            self.file_path.setText(f"{self.db_database.text()}.{table}")
-            self.label_file.setText(f"已加载 {len(df)} 行（上限 {DB_LOAD_LIMIT:,} 行）")
+            self.file_path.setText(f"{database}.{table}")
+            self.label_file.setText(
+                f"已加载 {len(df)} 行（现上限 {DB_LOAD_LIMIT:,} 行，原上限 100,000 行）"
+            )
 
             self._populate_column_combos(df)
             self._auto_map_columns(df)
             self._update_subj_preview()
+            self.label_db_status.setText(f"✅ 数据库预览已加载 {len(df)} 行")
             self.status_message.emit(f"数据库预览: {len(df)} 行")
         except Exception as e:
+            self.label_db_status.setText("❌ 加载结果处理失败")
             QMessageBox.critical(self, "错误", f"加载失败:\n{e}")
+
+    def _on_db_load_failed(self, message: str) -> None:
+        """在主线程报告后台查询错误。"""
+        self._db_worker = None
+        self.btn_db_test.setEnabled(True)
+        self.btn_db_load.setEnabled(True)
+        self.label_db_status.setText("❌ 数据库加载失败")
+        QMessageBox.critical(self, "错误", f"加载失败:\n{message}")
 
     def _populate_column_combos(self, df: pd.DataFrame) -> None:
         cols = list(df.columns)
@@ -549,9 +643,9 @@ class SampleTool(QWidget):
         )
         if not path:
             return
-        # 初始化 sheet 选择
+        # 初始化 sheet 选择：xlsx 优先按工作表名关键词（序时账/TBD）选 sheet
         if not path.lower().endswith('.csv'):
-            preferred = find_best_sheet(path)
+            preferred = find_best_sheet(path, name_keywords=["序时账", "TBD"])
         else:
             preferred = None
         self.file_sheet.set_file(path, preferred_sheet=preferred)
@@ -725,6 +819,7 @@ class SampleTool(QWidget):
                     "bottom_n": int(self.extreme_bottom.text() or 5),
                     "fill_mode": fill_mode,
                     "fill_value": fill_val,
+                    "value_mode": "signed" if self.rb_ext_signed.isChecked() else "abs",
                 }
             elif rule_mode == "stratified":
                 tiers = []
@@ -802,20 +897,23 @@ class SampleTool(QWidget):
                 df = df.sort_values("_sort_dt_").drop(columns=["_sort_dt_"])
             if "一级科目" in df.columns:
                 # 按一级科目分 sheet 保存
-                with pd.ExcelWriter(save_path, engine='openpyxl') as writer:
-                    for name, group in df.groupby("一级科目"):
-                        # sheet 名最多 31 字符
-                        sheet_name = str(name)[:31]
-                        group.to_excel(writer, sheet_name=sheet_name, index=False)
-                    # 最后加一个汇总 sheet
-                    df.to_excel(writer, sheet_name="汇总", index=False)
+                # 注意：sheet 名截断到 31 字符后可能重名（如两个一级科目前 31 字相同），
+                # openpyxl 会静默覆盖同名 sheet 导致抽样数据丢失，必须去重
+                from core.utils import unique_sheet_name, write_sheets_atomic
+                # 「汇总」这个名字先预留，避免某个一级科目恰好也叫「汇总」被覆盖
+                used_names: set[str] = {"汇总"}
+                sheets = {}
+                for name, group in df.groupby("一级科目"):
+                    sheets[unique_sheet_name(str(name), used_names)] = group
+                sheets["汇总"] = df  # 最后加一个汇总 sheet
+                write_sheets_atomic(sheets, save_path)  # 原子写 + 公式注入防护
             else:
                 df.to_excel(save_path, index=False)
             self.status_message.emit(f"已保存到: {os.path.basename(save_path)}")
-            sheets = len(df["一级科目"].unique()) if "一级科目" in df.columns else 1
+            sheet_count = len(df["一级科目"].unique()) if "一级科目" in df.columns else 1
             QMessageBox.information(
                 self, "保存成功",
-                f"已保存 {len(df)} 行到 {sheets} 个 sheet:\n{save_path}"
+                f"已保存 {len(df)} 行到 {sheet_count} 个 sheet:\n{save_path}"
             )
         except Exception as e:
             QMessageBox.critical(self, "错误", f"保存失败:\n{e}")

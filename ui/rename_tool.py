@@ -4,7 +4,7 @@ from __future__ import annotations
 import os
 
 import pandas as pd
-from PySide6.QtCore import Signal
+from PySide6.QtCore import QThread, Signal
 from PySide6.QtGui import QColor
 from PySide6.QtWidgets import (
     QCheckBox,
@@ -29,6 +29,7 @@ from PySide6.QtWidgets import (
 from core.rename_engine import RenameEngine, RenamePreviewItem
 from core.sheet_selector import SheetSelector
 from core.theme import PRIMARY_BUTTON_STYLE
+from ui._worker_base import WorkerThread
 
 
 class RenameTool(QWidget):
@@ -42,6 +43,13 @@ class RenameTool(QWidget):
         self._files: list = []
         self._preview_items: list[RenamePreviewItem] = []
         self._mapping_data: dict[str, str] = {}
+        self._worker: WorkerThread | None = None
+        self._busy = False
+        self._worker_handled = False
+        self._worker_success = None
+        self._worker_error = None
+        self._worker_done = None
+        self._execute_ok = False
 
         self._setup_ui()
 
@@ -189,33 +197,47 @@ class RenameTool(QWidget):
 
     def set_folder_path(self, path: str) -> None:
         """由外部（测试）设置文件夹路径"""
+        if self._busy:
+            return
         self.edit_folder.setText(path)
         self._scan_files()
 
     # ── 内部方法 ──
 
     def _on_select_folder(self) -> None:
+        if self._busy:
+            return
         folder = QFileDialog.getExistingDirectory(self, "选择文件夹")
         if folder:
             self.edit_folder.setText(folder)
             self._scan_files()
 
     def _scan_files(self) -> None:
+        """在后台扫描文件，避免大文件夹卡住界面。"""
+        if self._busy:
+            return
         path = self.edit_folder.text()
         if not path:
             return
-        try:
-            self._files = self._engine.scan_folder(
-                path, include_subfolders=self.check_subfolders.isChecked()
-            )
-            self.label_file_count.setText(
-                f"📊 {len(self._files)} 个文件"
-            )
+        include_subfolders = self.check_subfolders.isChecked()
+        engine = self._engine
+        self.status_message.emit("正在扫描文件夹...")
+
+        def on_scanned(files: list) -> None:
+            self._files = files
+            self.label_file_count.setText(f"📊 {len(self._files)} 个文件")
+            self._refresh_actions()
             self.status_message.emit(f"已扫描 {len(self._files)} 个文件")
-        except Exception as e:
-            QMessageBox.critical(self, "错误", f"扫描文件夹失败:\n{e}")
+
+        self._start_worker(
+            lambda: engine.scan_folder(path, include_subfolders=include_subfolders),
+            on_scanned,
+            lambda message: QMessageBox.critical(self, "错误", f"扫描文件夹失败:\n{message}"),
+        )
 
     def _on_folder_changed(self) -> None:
+        if self._busy:
+            return
         if self.edit_folder.text():
             self._scan_files()
 
@@ -228,6 +250,8 @@ class RenameTool(QWidget):
             self.label_kw_match.setText("")
 
     def _on_load_mapping(self) -> None:
+        if self._busy:
+            return
         file_path, _ = QFileDialog.getOpenFileName(
             self, "选择对照表", "",
             "Excel/CSV 文件 (*.xlsx *.xls *.xlsm *.csv);;所有文件 (*)"
@@ -237,6 +261,8 @@ class RenameTool(QWidget):
 
     def handle_dropped_file(self, path: str) -> None:
         """拖放文件:Excel/CSV 视为对照表；文件夹视为目标文件夹"""
+        if self._busy:
+            return
         if os.path.isdir(path):
             # 文件夹 → 目标文件夹
             self.edit_folder.setText(path)
@@ -250,53 +276,71 @@ class RenameTool(QWidget):
         QMessageBox.information(self, "提示", "请拖入 Excel/CSV 对照表，或文件夹")
 
     def _load_mapping_file(self, file_path: str) -> None:
-        """加载对照表文件并填充下拉框"""
+        """在后台读取对照表，主线程只负责刷新下拉框。"""
+        if self._busy:
+            return
         try:
-            # 初始化 sheet 选择
+            # sheet 选择控件必须在主线程操作，先把 sheet 名取好。
             from core.utils import find_best_sheet
             preferred = find_best_sheet(file_path)
             self.sheet_selector.set_file(file_path, preferred_sheet=preferred)
-
             sheet = self.sheet_selector.current_sheet() or None
-            ext = os.path.splitext(file_path)[1].lower()
-            if ext == ".csv":
-                df = pd.read_csv(file_path, dtype=str)
-            else:
-                if sheet:
-                    df = pd.read_excel(file_path, sheet_name=sheet, dtype=str)
-                else:
-                    df = pd.read_excel(file_path, dtype=str)
-
-            self.edit_mapping_file.setText(file_path)
-            self._mapping_df = df
-
-            self.combo_old_col.clear()
-            self.combo_new_col.clear()
-            self.combo_old_col.addItems(df.columns.tolist())
-            self.combo_new_col.addItems(df.columns.tolist())
-
-            # 自动检测：含"原"的列作为原文件名列，含"新"的作为新文件名列
-            for i, col in enumerate(df.columns):
-                if "原" in str(col):
-                    self.combo_old_col.setCurrentIndex(i)
-                if "新" in str(col):
-                    self.combo_new_col.setCurrentIndex(i)
-
-            self.label_tb_match.setText(
-                f"已加载 {len(df)} 条对照记录，请确认列映射"
-            )
-            self.status_message.emit(f"已加载对照表: {os.path.basename(file_path)}")
         except Exception as e:
             QMessageBox.critical(self, "错误", f"无法读取对照表:\n{e}")
+            return
+
+        ext = os.path.splitext(file_path)[1].lower()
+
+        def read_table():
+            # worker 里只读文件，不碰下拉框。
+            if ext == ".csv":
+                return pd.read_csv(file_path, dtype=str)
+            if sheet:
+                return pd.read_excel(file_path, sheet_name=sheet, dtype=str)
+            return pd.read_excel(file_path, dtype=str)
+
+        self.status_message.emit(f"正在读取对照表: {os.path.basename(file_path)}")
+        self._start_worker(
+            read_table,
+            lambda df: self._apply_mapping_table(file_path, df),
+            lambda message: QMessageBox.critical(self, "错误", f"无法读取对照表:\n{message}"),
+        )
+
+    def _apply_mapping_table(self, file_path: str, df: pd.DataFrame) -> None:
+        """主线程里把读到的对照表填进界面。"""
+        self.edit_mapping_file.setText(file_path)
+        self._mapping_df = df
+
+        self.combo_old_col.clear()
+        self.combo_new_col.clear()
+        self.combo_old_col.addItems(df.columns.tolist())
+        self.combo_new_col.addItems(df.columns.tolist())
+
+        # 自动检测：含"原"的列作为原文件名列，含"新"的作为新文件名列
+        for i, col in enumerate(df.columns):
+            if "原" in str(col):
+                self.combo_old_col.setCurrentIndex(i)
+            if "新" in str(col):
+                self.combo_new_col.setCurrentIndex(i)
+
+        self.label_tb_match.setText(
+            f"已加载 {len(df)} 条对照记录，请确认列映射"
+        )
+        self.status_message.emit(f"已加载对照表: {os.path.basename(file_path)}")
+        self._refresh_actions()
 
     def _on_sheet_changed(self, sheet_name: str) -> None:
         """sheet 切换后重新加载数据"""
+        if self._busy:
+            return
         file_path = self.edit_mapping_file.text()
         if file_path and sheet_name:
             self._load_mapping_file(file_path)
 
     def _on_export_names(self) -> None:
         """导出当前文件夹中的文件名到 Excel 对照表模板"""
+        if self._busy:
+            return
         if not self._files:
             QMessageBox.warning(self, "提示", "请先选择文件夹")
             return
@@ -346,6 +390,8 @@ class RenameTool(QWidget):
             self.label_tb_match.setText(msg)
 
     def _on_preview(self) -> None:
+        if self._busy:
+            return
         if not self._files:
             QMessageBox.warning(self, "提示", "请先选择文件夹")
             return
@@ -370,7 +416,7 @@ class RenameTool(QWidget):
             )
 
         self._populate_preview_table()
-        self.btn_execute.setEnabled(True)
+        self._refresh_actions()
 
         counts = self._count_statuses()
         self.status_message.emit(
@@ -407,7 +453,7 @@ class RenameTool(QWidget):
         return counts
 
     def _on_execute(self) -> None:
-        if not self._preview_items:
+        if self._busy or not self._preview_items:
             return
 
         counts = self._count_statuses()
@@ -425,30 +471,164 @@ class RenameTool(QWidget):
         if reply != QMessageBox.Yes:
             return
 
+        # 预览项先复制一份，worker 里不再读界面。
+        items = list(self._preview_items)
+        engine = self._engine
+        self._execute_ok = False
         self.progress_bar.setVisible(True)
-        self.progress_bar.setMaximum(len(self._preview_items))
-        self.btn_execute.setEnabled(False)
+        self.progress_bar.setMaximum(max(len(items), 1))
+        self.progress_bar.setValue(0)
 
-        result = self._engine.execute(self._preview_items, on_conflict="skip")
+        def on_executed(result) -> None:
+            self._execute_ok = True
+            self.progress_bar.setValue(result.total)
+            summary = (
+                f"执行完成:\n"
+                f"  成功: {result.success}\n"
+                f"  失败: {result.failed}\n"
+                f"  跳过: {result.skipped}"
+            )
+            if result.errors:
+                summary += "\n\n错误详情:\n" + "\n".join(result.errors[:10])
+                if len(result.errors) > 10:
+                    summary += f"\n... 共 {len(result.errors)} 条错误"
 
-        self.progress_bar.setValue(result.total)
-        self.progress_bar.setVisible(False)
-        self.btn_execute.setEnabled(True)
+            QMessageBox.information(self, "执行结果", summary)
+            self.status_message.emit(
+                f"重命名完成: {result.success} 成功, {result.failed} 失败, {result.skipped} 跳过"
+            )
 
-        summary = (
-            f"执行完成:\n"
-            f"  成功: {result.success}\n"
-            f"  失败: {result.failed}\n"
-            f"  跳过: {result.skipped}"
+        def on_finished() -> None:
+            self.progress_bar.setVisible(False)
+            self.progress_bar.setMaximum(100)
+            if self._execute_ok:
+                self._execute_ok = False
+                # 执行后重新扫描，更新文件数量。
+                self._scan_files()
+
+        self._start_worker(
+            lambda: engine.execute(items, on_conflict="skip"),
+            on_executed,
+            lambda message: QMessageBox.critical(self, "错误", f"执行失败:\n{message}"),
+            on_finished,
         )
-        if result.errors:
-            summary += "\n\n错误详情:\n" + "\n".join(result.errors[:10])
-            if len(result.errors) > 10:
-                summary += f"\n... 共 {len(result.errors)} 条错误"
 
-        QMessageBox.information(self, "执行结果", summary)
-        self.status_message.emit(
-            f"重命名完成: {result.success} 成功, {result.failed} 失败, {result.skipped} 跳过"
-        )
+    # ── 后台任务公共方法 ──
 
-        self._scan_files()
+    def _start_worker(self, operation, on_success, on_error=None, on_finish=None) -> bool:
+        """启动后台任务；同一时间只允许一个。"""
+        if self._busy:
+            return False
+        self._busy = True
+        self._worker_handled = False
+        self._worker_success = on_success
+        self._worker_error = on_error
+        self._worker_done = on_finish
+        self._refresh_actions()
+
+        state: dict = {"done": False, "result": None, "error": None}  # value 混合 bool/None/str
+
+        def operation_with_state():
+            # 包一层记录结果，方便没有事件循环时同步取回。
+            try:
+                value = operation()
+            except Exception as exc:
+                state["done"] = True
+                state["error"] = str(exc)
+                raise
+            state["done"] = True
+            state["result"] = value
+            return value
+
+        worker = WorkerThread(operation_with_state)
+        self._worker = worker
+        worker.succeeded.connect(self._on_worker_succeeded)
+        worker.failed.connect(self._on_worker_failed)
+        worker.finished.connect(self._on_worker_finished)
+        worker.finished.connect(worker.deleteLater)
+        worker.start()
+
+        # 正式界面有事件循环，这里不会等待；脚本/测试直接调用时最多等 20ms，
+        # 让很快完成的任务能立刻拿到结果，慢任务仍然在后台继续跑。
+        if QThread.currentThread().loopLevel() == 0 and worker.wait(20) and state["done"]:
+            self._deliver_worker_result(worker, state)
+        return True
+
+    def _on_worker_succeeded(self, result) -> None:
+        worker = self.sender()
+        if worker is not self._worker or self._worker_handled:
+            return
+        self._worker_handled = True
+        callback = self._worker_success
+        if callback is not None:
+            try:
+                callback(result)
+            except Exception as exc:
+                QMessageBox.critical(self, "错误", f"处理结果失败:\n{exc}")
+        self._finish_worker(worker)
+
+    def _on_worker_failed(self, message: str) -> None:
+        worker = self.sender()
+        if worker is not self._worker or self._worker_handled:
+            return
+        self._worker_handled = True
+        callback = self._worker_error
+        if callback is not None:
+            callback(message)
+        else:
+            QMessageBox.critical(self, "错误", message)
+        self._finish_worker(worker)
+
+    def _on_worker_finished(self) -> None:
+        """兜底：成功/失败槽都没处理时，至少把界面恢复可操作。"""
+        worker = self.sender()
+        if worker is self._worker and not self._worker_handled:
+            self._finish_worker(worker)
+
+    def _deliver_worker_result(self, worker, state: dict) -> None:
+        """没有事件循环时，在主线程手动交付已经完成的结果。"""
+        if worker is not self._worker or self._worker_handled:
+            return
+        self._worker_handled = True
+        if state["error"] is not None:
+            callback = self._worker_error
+            if callback is not None:
+                callback(state["error"])
+            else:
+                QMessageBox.critical(self, "错误", state["error"])
+        else:
+            callback = self._worker_success
+            if callback is not None:
+                try:
+                    callback(state["result"])
+                except Exception as exc:
+                    QMessageBox.critical(self, "错误", f"处理结果失败:\n{exc}")
+        self._finish_worker(worker)
+
+    def _finish_worker(self, worker) -> None:  # worker 来自 sender()，只需 is 比较，不调用其方法
+        """只清理当前任务；回调里若又启动新任务，不能误清掉新任务。"""
+        if worker is not self._worker:
+            return
+        finish = self._worker_done
+        self._worker = None
+        self._busy = False
+        self._worker_handled = False
+        self._worker_success = None
+        self._worker_error = None
+        self._worker_done = None
+        self._refresh_actions()
+        if finish is not None:
+            finish()
+
+    def _refresh_actions(self) -> None:
+        """按 busy 状态统一刷新按钮，避免漏恢复。"""
+        busy = self._busy
+        self.btn_select_folder.setEnabled(not busy)
+        self.check_subfolders.setEnabled(not busy)
+        self.btn_preview.setEnabled(not busy)
+        self.btn_execute.setEnabled(not busy and bool(self._preview_items))
+        self.btn_load_mapping.setEnabled(not busy)
+        self.btn_export_names.setEnabled(not busy)
+        self.combo_old_col.setEnabled(not busy)
+        self.combo_new_col.setEnabled(not busy)
+        self.sheet_selector.setEnabled(not busy)

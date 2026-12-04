@@ -11,6 +11,10 @@
       macOS .app 名与界面显示名仍为中文（心动tool）。
 """
 import sys
+from pathlib import Path
+
+# 版本号统一读 core/VERSION，避免 spec / NSIS / 代码三处不一致
+APP_VERSION = Path('core/VERSION').read_text(encoding='utf-8').strip()
 
 block_cipher = None
 
@@ -102,7 +106,7 @@ if sys.platform == "darwin":
         bundle_identifier="com.island.xindong-tool",
         info_plist={
             "CFBundleDisplayName": "心动tool",
-            "CFBundleShortVersionString": "1.0.0",
+            "CFBundleShortVersionString": APP_VERSION,
             "NSHighResolutionCapable": True,
         },
     )

@@ -222,3 +222,47 @@ class TestAutoMapColumns:
             "借方金额": "本币借项发生额",
             "贷方金额": "本币贷项发生额",
         }
+
+class TestUniqueSheetName:
+    """P0-4：Excel sheet 名截断后可能重名，导致分组保存时数据被静默覆盖。
+    必须保证：截断到 31 字符 + 重名时加序号后缀，且最终不超过 31 字符。"""
+
+    def test_truncates_to_31_chars(self):
+        """超长名称截断到 Excel 上限 31 字符"""
+        from core.utils import unique_sheet_name
+        used: set[str] = set()
+        name = unique_sheet_name("A" * 40, used)
+        assert len(name) == 31
+        assert name in used
+
+    def test_same_truncated_name_gets_suffix(self):
+        """两个前 31 字符相同的名称不得重名（否则 openpyxl 覆盖前一个 sheet）"""
+        from core.utils import unique_sheet_name
+        used: set[str] = set()
+        n1 = unique_sheet_name("A" * 35, used)
+        n2 = unique_sheet_name("A" * 35 + "B", used)
+        assert n1 != n2, "截断后重名会导致数据被静默覆盖"
+        assert len(n2) <= 31
+        assert n1 in used and n2 in used
+
+    def test_third_duplicate_increments_suffix(self):
+        """三个同名时序号递增，且都不同"""
+        from core.utils import unique_sheet_name
+        used: set[str] = set()
+        names = [unique_sheet_name("A" * 35 + str(i), used) for i in range(3)]
+        assert len(set(names)) == 3, f"三个名称应各不相同: {names}"
+        assert all(len(n) <= 31 for n in names)
+
+    def test_short_name_unchanged(self):
+        """短名称且不重复时保持原样"""
+        from core.utils import unique_sheet_name
+        used: set[str] = set()
+        assert unique_sheet_name("应收账款", used) == "应收账款"
+
+    def test_empty_name_fallback(self):
+        """空名称给兜底名，不产生空 sheet 名"""
+        from core.utils import unique_sheet_name
+        used: set[str] = set()
+        name = unique_sheet_name("", used)
+        assert name != ""
+        assert len(name) <= 31

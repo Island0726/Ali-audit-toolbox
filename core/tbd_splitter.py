@@ -81,12 +81,13 @@ def split_by_company(tagged_csv, index_table_path, project_period,
         from core.utils import safe_name as _safe
         safe_name = _safe(f"{fcode}_{fname}_{project_period}")
         csv_file = csv_out / f"{safe_name}.csv"
-        from core.utils import sanitize_csv_cells
-        sanitize_csv_cells(group).to_csv(csv_file, index=False, encoding="utf-8-sig")
+        # 原子写：先写临时文件再替换，中途强制退出不会留下损坏的半成品底稿
+        from core.utils import write_dataframe_atomic
+        write_dataframe_atomic(group, csv_file, encoding="utf-8-sig")
         files.append(csv_file)
         if len(group) < excel_max_rows:
             xlsx_file = xlsx_out / f"{safe_name}.xlsx"
-            group.to_excel(xlsx_file, index=False, engine="openpyxl")
+            write_dataframe_atomic(group, xlsx_file)
             files.append(xlsx_file)
         else:
             log(f"[警告] {safe_name} 行数 {len(group)} 超过 Excel 上限，跳过 XLSX")

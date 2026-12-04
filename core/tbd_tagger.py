@@ -10,7 +10,7 @@ import numpy as np
 import pandas as pd
 from openpyxl import load_workbook
 
-from core.utils import detect_tbd_header_row, sanitize_csv_cells
+from core.utils import detect_tbd_header_row, safe_name, sanitize_csv_cells
 
 
 class TaggerError(Exception):
@@ -558,10 +558,13 @@ def tag_tbd(data_files, acct_table_path, sector_name, project_period,
     # ---------------------- 保存结果文件（兼容中文，避免乱码） ----------------------
     try:
         # 输出文件路径定义：{口径}_{板块}_文件类型_{期间}
-        prefix = f"{standard}_{sector_name}"
-        output_csv = output_dir / f"{prefix}_打标后TBD_{project_period}.csv"  # 完整打标后数据（CSV格式，兼容更多工具）
-        output_损益分月分项表 = output_dir / f"{prefix}_分月分项损益表_{project_period}.xlsx"  # 按月份+项目统计的损益数据
-        output_税务四费表 = output_dir / f"{prefix}_税务四费表_{project_period}.xlsx"  # 销售/管理/研发费用的税务口径统计
+        # 板块名/期间来自用户输入，可能含 / \ : * 等字符，必须消毒，
+        # 否则含斜杠的板块名会把文件写到输出目录之外的子目录里
+        prefix = safe_name(f"{standard}_{sector_name}")
+        safe_period = safe_name(str(project_period))
+        output_csv = output_dir / f"{prefix}_打标后TBD_{safe_period}.csv"  # 完整打标后数据（CSV格式，兼容更多工具）
+        output_损益分月分项表 = output_dir / f"{prefix}_分月分项损益表_{safe_period}.xlsx"  # 按月份+项目统计的损益数据
+        output_税务四费表 = output_dir / f"{prefix}_税务四费表_{safe_period}.xlsx"  # 销售/管理/研发费用的税务口径统计
 
         # 所有 CSV 输出统一消毒公式前缀，避免 Excel 打开来源文本时执行公式。
         sanitize_csv_cells(merged_data).to_csv(output_csv, index=False, encoding="utf-8-sig")
@@ -569,7 +572,7 @@ def tag_tbd(data_files, acct_table_path, sector_name, project_period,
         # 超过 Excel 单表行上限时跳过（完整数据已在上面的 CSV 中），避免保存时抛错
         output_xlsx = None
         if len(merged_data) < EXCEL_MAX_ROWS:
-            output_xlsx = save_tagged_xlsx(merged_data, output_dir / f"{prefix}_打标后TBD_{project_period}.xlsx", log=log)
+            output_xlsx = save_tagged_xlsx(merged_data, output_dir / f"{prefix}_打标后TBD_{safe_period}.xlsx", log=log)
         else:
             log(f"[警告] 打标数据共 {len(merged_data)} 行，超出 Excel 单表上限（{EXCEL_MAX_ROWS} 行），已跳过打标后TBD的 xlsx 导出，完整数据见 CSV 文件")
         # 保存分月分项损益表（Excel格式）；超限时降级为 CSV，避免丢失汇总结果

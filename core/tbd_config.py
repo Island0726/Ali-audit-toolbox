@@ -13,6 +13,10 @@ KIND_ACCT = "acct"          # 科目代码汇总表
 KIND_INDEX = "index"        # 法人公司名称索引表
 KIND_DIRS = {KIND_ACCT: "科目代码汇总表", KIND_INDEX: "法人公司名称索引表"}
 
+# 记忆目录最多保留的份数。配比表是被审计单位的敏感财务数据，
+# 不能无限堆积在 ~/.tbd_tagger/，只留最近几份供「沿用上次」使用。
+MAX_REMEMBERED = 5
+
 
 def get_remember_dir() -> Path:
     """记忆根目录（~/.tbd_tagger/），自动创建。"""
@@ -60,7 +64,32 @@ def remember_table(kind: str, src_path: Path) -> dict:
     cfg = _load_config()
     cfg[kind] = rec
     _save_config(cfg)
+    _prune_remembered(kind)
     return rec
+
+
+def _prune_remembered(kind: str) -> None:
+    """只保留最近 MAX_REMEMBERED 份，删除更旧的，避免敏感数据无限堆积。
+
+    当前「沿用上次」正在指向的那份绝不能删，否则界面会指向一个不存在的文件。
+    """
+    sub = get_remember_dir() / KIND_DIRS[kind]
+    if not sub.exists():
+        return
+    current = _load_config().get(kind, {}).get("saved_path")
+    # 按修改时间从新到旧排序；时间相同则按文件名保证稳定
+    files = sorted(
+        (p for p in sub.glob("*") if p.is_file()),
+        key=lambda p: (p.stat().st_mtime, p.name),
+        reverse=True,
+    )
+    for old in files[MAX_REMEMBERED:]:
+        if current and str(old) == str(current):
+            continue  # 保护正在使用的那份
+        try:
+            old.unlink()
+        except OSError:
+            pass  # 删不掉就跳过，不影响主流程
 
 
 def get_remembered(kind: str) -> dict | None:

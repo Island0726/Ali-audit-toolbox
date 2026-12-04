@@ -36,7 +36,12 @@ class DBConnector:
             )
             if self._cfg.database:
                 url += f"/{self._cfg.database}"
-            self._engine = create_engine(url, connect_args={"connect_timeout": 10})
+            # connect_timeout 限制建连，read_timeout 限制查询读数据；
+            # 缺了后者，大表 SELECT 会让主线程无限挂起
+            self._engine = create_engine(
+                url,
+                connect_args={"connect_timeout": 10, "read_timeout": 60},
+            )
         return self._engine
 
     def test(self) -> bool:

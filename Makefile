@@ -1,4 +1,6 @@
-PYTHON ?= python3
+# 构建用 Python 3.12：Homebrew 的 3.14 + 最新 PySide6 存在原生崩溃（QApplication 一跑即崩），
+# 固定用稳定的 3.12 做测试与打包；若路径不存在则回退到 PATH 里的 python3
+PYTHON ?= $(shell [ -x /opt/homebrew/bin/python3.12 ] && echo /opt/homebrew/bin/python3.12 || echo python3)
 PIP ?= $(PYTHON) -m pip
 VENV = .venv-build
 VENV_PY = $(VENV)/bin/python
@@ -27,10 +29,10 @@ test:
 	$(PYTHON) -m pytest tests/ -v
 
 lint:
-	ruff check .
+	$(PYTHON) -m ruff check .
 
 typecheck:
-	mypy main.py core ui
+	$(PYTHON) -m mypy main.py core ui
 
 build-mac:
 	$(VENV_PY) -m PyInstaller xindongtool.spec --noconfirm

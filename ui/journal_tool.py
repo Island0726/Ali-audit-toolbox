@@ -4,7 +4,7 @@ from __future__ import annotations
 import os
 
 import pandas as pd
-from PySide6.QtCore import Signal
+from PySide6.QtCore import QTimer, Signal
 from PySide6.QtWidgets import (
     QComboBox,
     QFileDialog,
@@ -42,6 +42,11 @@ class JournalTool(QWidget):
         self._journal_df: pd.DataFrame | None = None
         self._mapping = ColumnMapping()
         self._hierarchy = HierarchyRule()
+        # 列映射连续变化时只重算一次，避免每次选择都全量处理
+        self._mapping_debounce = QTimer(self)
+        self._mapping_debounce.setSingleShot(True)
+        self._mapping_debounce.setInterval(300)
+        self._mapping_debounce.timeout.connect(self._refresh_preview)
         self._setup_ui()
 
     def _setup_ui(self) -> None:
@@ -308,9 +313,14 @@ class JournalTool(QWidget):
                    self.combo_debit, self.combo_credit, self.combo_account_code,
                    self.combo_account_name, self.combo_abstract]
         for c in combos:
-            c.clear()
-            c.addItem("(未选择)")
-            c.addItems(cols)
+            # 批量填充期间屏蔽信号，避免每个选项都触发一次全量重算
+            c.blockSignals(True)
+            try:
+                c.clear()
+                c.addItem("(未选择)")
+                c.addItems(cols)
+            finally:
+                c.blockSignals(False)
 
         # 自动识别
         mapping = self._engine.detect_columns(self._journal_df)
@@ -346,9 +356,9 @@ class JournalTool(QWidget):
         self._mapping.account_name = get_idx_text(self.combo_account_name)
         self._mapping.abstract = get_idx_text(self.combo_abstract)
 
-        # 自动预览（如果两边都加载了）
+        # 自动预览（如果两边都加载了），300ms 内的连续变化合并为一次
         if self._journal_df is not None and self._balance_df is not None:
-            self._refresh_preview()
+            self._mapping_debounce.start()
 
     def _refresh_preview(self) -> None:
         if self._journal_df is None:
@@ -394,7 +404,9 @@ class JournalTool(QWidget):
             return
 
         try:
-            self._result_df.to_excel(save_path, index=False)
+            # 原子写 + 公式注入防护（P2-5）：摘要等文本以 = 开头时不会被 Excel 当公式执行
+            from core.utils import write_dataframe_atomic
+            write_dataframe_atomic(self._result_df, save_path)
             self.status_message.emit(f"已保存到: {os.path.basename(save_path)}")
             QMessageBox.information(
                 self, "保存成功",

@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import os
+from pathlib import Path
 
 import pandas as pd
 
@@ -20,7 +21,10 @@ def smart_header_row(file_path: str, max_check: int = 15,
     最高分行作为表头；之前行视为标题/前置元数据。
     """
     try:
-        raw = _read_raw(file_path, header=None, sheet_name=sheet_name)
+        # nrows 限制：表头检测只看前 max_check 行，没必要把整个文件读进内存。
+        # 不加这一行，3000 行的文件也要全量解析；8 个 sheet 的文件更会重复读 8 遍。
+        raw = _read_raw(file_path, header=None, sheet_name=sheet_name,
+                        nrows=max_check + 2)
     except Exception:
         return 0
 
@@ -51,7 +55,7 @@ _HEADER_MIN_COLS = 30
 _HEADER_MIN_KEYWORDS = 3
 
 
-def detect_tbd_header_row(file_path: str, max_check: int = 10,
+def detect_tbd_header_row(file_path: str | os.PathLike[str], max_check: int = 10,
                           sheet_name: str | int | None = None) -> int:
     """自动识别 TBD 表头行（0-based）。
 
@@ -61,12 +65,17 @@ def detect_tbd_header_row(file_path: str, max_check: int = 10,
     - 取第一个而非最高分：数据行虽也 52 列，但排在表头之后
     - 找不到时退化为 smart_header_row 关键词打分；仍失败返回 0（原行为）
     """
+    # 统一规范化为字符串路径：调用方可能传入 pathlib.Path（如 core/tbd_tagger.py），
+    # os.fspath 对 str 原样返回，对 PathLike 转成 str，保证后续 splitext/pandas 调用类型一致
+    file_path = os.fspath(file_path)
     ext = os.path.splitext(file_path)[1].lower()
     if ext == ".csv":
         return 0  # CSV 无前置标题行，第一行即表头
 
     try:
-        raw = _read_raw(file_path, header=None, sheet_name=sheet_name)
+        # 同上：TBD 表头检测只需看前 max_check 行，限制读取行数避免全量解析
+        raw = _read_raw(file_path, header=None, sheet_name=sheet_name,
+                        nrows=max_check + 2)
     except Exception:
         return 0
 
@@ -112,20 +121,49 @@ def list_excel_sheets(file_path: str) -> list[str]:
         return []
 
 
-def find_best_sheet(file_path: str) -> str | None:
-    """在多 sheet 文件中自动选择最佳 sheet：含表头关键词最多行的 sheet。
+def _match_sheet_by_name(sheets: list[str], keywords: list[str]) -> str | None:
+    """按 sheet 名匹配关键词：先精确（去首尾空格、大小写不敏感），后包含；
+    无命中返回 None"""
+    kw_lower = [k.strip().lower() for k in keywords if k and k.strip()]
+    if not kw_lower:
+        return None
+    stripped = [(s, s.strip().lower()) for s in sheets]
+    for s, low in stripped:
+        if low in kw_lower:
+            return s
+    for s, low in stripped:
+        if any(k in low for k in kw_lower):
+            return s
+    return None
+
+
+def find_best_sheet(file_path: str, name_keywords: list[str] | None = None) -> str | None:
+    """在多 sheet 文件中自动选择最佳 sheet。
+
+    name_keywords 非空时优先按 sheet 名匹配（如凭证抽查传 ["序时账", "TBD"]）：
+    1. sheet 名精确等于某关键词（去首尾空格、大小写不敏感）
+    2. sheet 名包含某关键词
+    3. 无命中则回退到原有表头关键词打分逻辑
+
+    未传 name_keywords 时行为与旧版一致（纯表头打分）。
     如果只有 1 个 sheet 直接返回。"""
     sheets = list_excel_sheets(file_path)
     if not sheets:
         return None
     if len(sheets) == 1:
         return sheets[0]
+    if name_keywords:
+        hit = _match_sheet_by_name(sheets, name_keywords)
+        if hit:
+            return hit
     best = None
     best_score = -1
     for s in sheets:
         try:
             row = smart_header_row(file_path, sheet_name=s)
-            raw = _read_raw(file_path, header=None, sheet_name=s)
+            # 只读表头附近的行就够算分，不必全量加载（这是多 sheet 大文件卡顿的根因）
+            raw = _read_raw(file_path, header=None, sheet_name=s,
+                            nrows=row + 2)
             if raw.empty or row >= len(raw):
                 continue
             score = sum(
@@ -190,7 +228,9 @@ def strip_illegal_excel_chars(df: pd.DataFrame) -> pd.DataFrame:
 
     out = df.copy()
     for col in out.columns:
-        if out[col].dtype == object:  # 只处理字符串列
+        # 用 is_string_dtype 判断而不是 dtype == object：pandas 3.x 读 CSV 默认返回
+        # StringDtype（不再是 object），用旧写法会漏清洗，导致 openpyxl 保存报错
+        if pd.api.types.is_string_dtype(out[col]):
             out[col] = out[col].map(_clean)
     return out
 
@@ -224,6 +264,138 @@ def safe_name(name: str, fallback: str = "unnamed") -> str:
     cleaned = _re.sub(r'[\\/:*?"<>|\s]', "_", str(name))
     cleaned = cleaned.strip("_")
     return cleaned or fallback
+
+
+def write_dataframe_atomic(df: pd.DataFrame, target, **kwargs) -> Path:
+    """把 DataFrame 原子地写入 xlsx/csv：先写临时文件，成功后 os.replace。
+
+    解决两个问题：
+    1. P1-7 中途失败不留半成品：先写同目录的临时文件，成功后再原子替换。
+       若中途抛异常，原文件保持原样，且清理掉临时文件。
+    2. P2-5 xlsx 公式注入：openpyxl 会把以 = 开头的字符串当公式执行。
+       这里把所有字符串单元格强制标记为文本类型，同时剔除 openpyxl
+       不接受的控制字符，避免保存报错。数值列不受影响。
+
+    参数:
+        df: 待写数据
+        target: 目标路径（.xlsx 或 .csv，按扩展名决定写哪种）
+        **kwargs: 透传给 to_csv（如 encoding="utf-8-sig"）
+    """
+    import os as _os
+    import tempfile as _tempfile
+
+    from openpyxl.cell.cell import ILLEGAL_CHARACTERS_RE
+
+    target = Path(target)
+    target.parent.mkdir(parents=True, exist_ok=True)
+    suffix = target.suffix.lower()
+    # 临时文件必须和目标同目录，否则 os.replace 跨分区不是原子操作
+    fd, temp_name = _tempfile.mkstemp(suffix=suffix, dir=str(target.parent))
+    _os.close(fd)
+    try:
+        if suffix == ".csv":
+            # CSV 走已有的公式消毒逻辑（= + @ 前缀加单引号）
+            df = sanitize_csv_cells(strip_illegal_excel_chars(df))
+            df.to_csv(temp_name, index=False, **kwargs)
+        else:
+            clean = strip_illegal_excel_chars(df)
+            clean.to_excel(temp_name, index=False)
+            # to_excel 后逐单元格把字符串标记为文本类型，防止 Excel 当公式执行
+            import openpyxl as _op
+            wb = _op.load_workbook(temp_name)
+            try:
+                for ws in wb.worksheets:
+                    for row in ws.iter_rows():
+                        for cell in row:
+                            if isinstance(cell.value, str):
+                                cell.value = ILLEGAL_CHARACTERS_RE.sub("", cell.value)
+                                cell.data_type = "s"
+                wb.save(temp_name)
+            finally:
+                wb.close()
+        _os.replace(temp_name, target)
+    finally:
+        if _os.path.exists(temp_name):
+            _os.unlink(temp_name)
+    return target
+
+
+def write_sheets_atomic(sheets: dict[str, pd.DataFrame], target) -> Path:
+    """把多个 DataFrame 分 sheet 原子写入 xlsx，并做公式注入防护。
+
+    与 write_dataframe_atomic 同族，但支持多 sheet（凭证抽查按一级科目分 sheet、
+    银行流水核对分摘要/明细 sheet 都走这里）。
+    先写临时文件，再逐单元格把字符串标记为文本，最后原子替换。
+
+    参数:
+        sheets: {sheet名: DataFrame}。sheet 名的去重/截断由调用方先用
+                unique_sheet_name 处理，本函数原样使用传入的名字。
+        target: 目标 .xlsx 路径
+    """
+    import os as _os
+    import tempfile as _tempfile
+
+    from openpyxl.cell.cell import ILLEGAL_CHARACTERS_RE
+
+    target = Path(target)
+    target.parent.mkdir(parents=True, exist_ok=True)
+    fd, temp_name = _tempfile.mkstemp(suffix=".xlsx", dir=str(target.parent))
+    _os.close(fd)
+    try:
+        with pd.ExcelWriter(temp_name, engine="openpyxl") as writer:
+            if not sheets:
+                # 空字典也要产出合法工作簿，写一个占位 sheet
+                pd.DataFrame().to_excel(writer, sheet_name="Sheet1", index=False)
+            for name, df in sheets.items():
+                strip_illegal_excel_chars(df).to_excel(
+                    writer, sheet_name=str(name), index=False)
+        # 逐单元格把字符串标记为文本，防止 = 开头被 Excel 当公式执行
+        import openpyxl as _op
+        wb = _op.load_workbook(temp_name)
+        try:
+            for ws in wb.worksheets:
+                for row in ws.iter_rows():
+                    for cell in row:
+                        if isinstance(cell.value, str):
+                            cell.value = ILLEGAL_CHARACTERS_RE.sub("", cell.value)
+                            cell.data_type = "s"
+            wb.save(temp_name)
+        finally:
+            wb.close()
+        _os.replace(temp_name, target)
+    finally:
+        if _os.path.exists(temp_name):
+            _os.unlink(temp_name)
+    return target
+
+# Excel 工作表名的硬性上限：超过 31 字符会被 Excel 拒绝
+EXCEL_SHEET_NAME_MAX = 31
+
+def unique_sheet_name(name: str, used: set[str], fallback: str = "Sheet") -> str:
+    """生成不重复且不超过 31 字符的 Excel 工作表名。
+
+    背景：按一级科目等字段分 sheet 保存时，直接用 str(name)[:31] 截断，
+    若两个科目前 31 字符相同会撞名，openpyxl 会**静默覆盖**前一个 sheet，
+    导致抽样/汇总数据丢失。本函数在截断后去重：重名时追加 _1、_2 序号后缀。
+
+    参数:
+        name: 原始名称（如一级科目名）
+        used: 已占用名称集合，本函数会把生成的名字加入其中（就地修改）
+        fallback: 名称为空时使用的兜底名
+    返回:
+        长度 ≤31 且在 used 中唯一的工作表名
+    """
+    base = str(name).strip() or fallback
+    base = base[:EXCEL_SHEET_NAME_MAX]
+    candidate = base
+    counter = 1
+    while candidate in used:
+        suffix = f"_{counter}"
+        # 后缀也占字符，所以主名要再截短，保证总长仍 ≤31
+        candidate = base[:EXCEL_SHEET_NAME_MAX - len(suffix)] + suffix
+        counter += 1
+    used.add(candidate)
+    return candidate
 
 
 # ══════════════════════════════════════════════════════════════════

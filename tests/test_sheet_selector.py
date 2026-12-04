@@ -101,3 +101,74 @@ class TestSheetSelector:
     def test_sheet_selector_import(self):
         from core.sheet_selector import SheetSelector
         assert SheetSelector is not None
+
+
+class TestFindBestSheetByNameKeywords:
+    """凭证抽查：xlsx 按工作表名关键词（序时账/TBD）优先选 sheet"""
+
+    @staticmethod
+    def _make_wb(path, sheet_names_and_rows):
+        wb = Workbook()
+        first = True
+        for name, rows in sheet_names_and_rows:
+            if first:
+                ws = wb.active
+                ws.title = name
+                first = False
+            else:
+                ws = wb.create_sheet(name)
+            for row in rows:
+                ws.append(row)
+        wb.save(str(path))
+
+    def test_exact_name_match_wins(self, tmp_path):
+        """sheet 名精确等于「序时账」→ 直接选中，不再按表头打分"""
+        path = tmp_path / "acc.xlsx"
+        self._make_wb(path, [
+            ("资产负债表", [["资产", "期末余额"], ["货币资金", 100]]),
+            ("序时账", [["日期", "借方金额", "贷方金额"], ["2024-01-01", 100, 0]]),
+            ("科目余额表", [["科目", "余额"], ["1002", 500]]),
+        ])
+        assert find_best_sheet(str(path), name_keywords=["序时账", "TBD"]) == "序时账"
+
+    def test_contains_name_match(self, tmp_path):
+        """sheet 名包含 TBD（如 T2H-TBD）→ 命中"""
+        path = tmp_path / "ali.xlsx"
+        self._make_wb(path, [
+            ("封面", [["公司", "期间"]]),
+            ("T2H-TBD", [["日期", "借方金额", "贷方金额"], ["2024-01-01", 100, 0]]),
+        ])
+        assert find_best_sheet(str(path), name_keywords=["序时账", "TBD"]) == "T2H-TBD"
+
+    def test_name_match_case_insensitive(self, tmp_path):
+        """关键词大小写不敏感：sheet 名小写 tbd 也命中"""
+        path = tmp_path / "low.xlsx"
+        self._make_wb(path, [
+            ("Cover", [["a", "b"]]),
+            ("tbd", [["日期", "金额"], ["2024-01-01", 100]]),
+        ])
+        assert find_best_sheet(str(path), name_keywords=["TBD"]) == "tbd"
+
+    def test_exact_beats_contains(self, tmp_path):
+        """精确匹配优先于包含匹配：「序时账」胜过「序时账-旧」"""
+        path = tmp_path / "two.xlsx"
+        self._make_wb(path, [
+            ("序时账-旧", [["日期", "金额"], ["2024-01-01", 1]]),
+            ("序时账", [["日期", "金额"], ["2024-01-01", 1]]),
+        ])
+        assert find_best_sheet(str(path), name_keywords=["序时账"]) == "序时账"
+
+    def test_fallback_to_header_scoring_when_no_name_hit(self, tmp_path):
+        """无 sheet 名命中 → 回退到表头关键词打分（原行为）"""
+        path = tmp_path / "plain.xlsx"
+        self._make_wb(path, [
+            ("说明", [["说明", "内容"], ["随便写", "一些内容"]]),
+            ("数据", [["日期", "凭证号", "摘要", "借方金额", "贷方金额", "科目代码"],
+                      ["2024-01-15", 1, "收到货款", 1000, 0, "1002"]]),
+        ])
+        assert find_best_sheet(str(path), name_keywords=["序时账", "TBD"]) == "数据"
+
+    def test_without_keywords_behavior_unchanged(self, multi_sheet_xlsx):
+        """不传 name_keywords：行为与旧版一致（表头打分）"""
+        best = find_best_sheet(multi_sheet_xlsx)
+        assert best in ("数据", "真表")

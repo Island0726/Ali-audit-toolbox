@@ -34,11 +34,10 @@ class _MergeBridge(QObject):
     done = Signal(object)
     failed = Signal(str)
 
-    def __init__(self, engine, files, log, parent=None):
+    def __init__(self, engine, files, parent=None):
         super().__init__(parent)
         self._engine = engine
         self._files = files
-        self._log = log
 
     def start(self):
         threading.Thread(target=self._run, daemon=True).start()
@@ -64,6 +63,7 @@ class TBDMergeTool(QWidget):
         self._engine = TBDMergeEngine()
         self._result = None
         self._tbd_files: list[str] = []
+        self._bridge: _MergeBridge | None = None
         self._setup_ui()
 
     def _setup_ui(self) -> None:
@@ -181,7 +181,9 @@ class TBDMergeTool(QWidget):
         self.progress.setRange(0, 0)
 
         # 用信号桥把结果带回主线程（弹窗必须在主线程）
-        bridge = _MergeBridge(self._engine, self._tbd_files, self._append_log)
+        # 保存成员引用并传入文件快照，避免任务运行期间列表被界面修改
+        bridge = _MergeBridge(self._engine, list(self._tbd_files), parent=self)
+        self._bridge = bridge
         bridge.log_line.connect(self._append_log)
         bridge.done.connect(self._on_merge_done)
         bridge.failed.connect(self._on_merge_failed)

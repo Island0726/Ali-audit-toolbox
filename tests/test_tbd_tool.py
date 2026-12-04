@@ -4,12 +4,6 @@ from __future__ import annotations
 from pathlib import Path
 
 import pytest
-from PySide6.QtWidgets import QApplication
-
-
-@pytest.fixture(scope="session")
-def qapp():
-    return QApplication.instance() or QApplication([])
 
 
 class TestTBDModules:
@@ -197,7 +191,7 @@ class TestAccountingStandard:
         wb.save(acct)
 
         from core.tbd_tagger import tag_tbd
-        tbd = self._make_tbd(tmp_path)
+        self._make_tbd(tmp_path)
         tbd2 = tmp_path / "tbd2.xlsx"
         pd.DataFrame([
             ["2024-01-05", "T-001", "6601010000", "销售费用-职工薪酬", "发工资", "202401",
@@ -548,7 +542,7 @@ class TestOutputNaming:
         ).to_excel(tbd, index=False)
 
         out = tmp_path / "out"
-        res = tag_tbd([tbd], acct, "测试行业", "202513-4", out, standard="新准则")
+        tag_tbd([tbd], acct, "测试行业", "202513-4", out, standard="新准则")
         names = sorted(p.name for p in out.iterdir())
         print("输出文件:", names)
         # 三个文件都带 新准则_测试行业_ 前缀和 _202513-4 后缀
@@ -585,7 +579,7 @@ class TestOutputNaming:
         ).to_excel(tbd, index=False)
 
         out = tmp_path / "out"
-        res = tag_tbd([tbd], acct, "测试行业", "202513-4", out, standard="旧制度")
+        tag_tbd([tbd], acct, "测试行业", "202513-4", out, standard="旧制度")
         names = sorted(p.name for p in out.iterdir())
         assert any(n.startswith("旧制度_测试行业_打标后TBD_202513-4") for n in names)
 

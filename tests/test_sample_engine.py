@@ -535,6 +535,93 @@ class TestStratifiedRule:
         assert len(rule.tiers) == 1
 
 
+class TestExtremeSignedMode:
+    """两端抽样带符号口径：最大=最正前N，最小=最负前N（红冲行进最小端）"""
+
+    @staticmethod
+    def _signed_df():
+        df = pd.DataFrame({
+            "日期": ["2024-01-01"] * 8,
+            "凭证号": range(1, 9),
+            "摘要": ["计提", "红冲大", "红冲小", "正常大", "正常中", "小额1", "小额2", "小额3"],
+            "借方金额": [0, 0, 0, 5000, 3000, 100, 200, 300],
+            "贷方金额": [9000, 800, 500, 0, 0, 0, 0, 0],
+        })
+        # 与 execute_sampling 一致：排序列为净额（借-贷）
+        df["__净额__"] = df["借方金额"] - df["贷方金额"]
+        return df
+        # 净额: -9000, -800, -500, 5000, 3000, 100, 200, 300
+
+    def test_signed_mode_picks_most_negative_as_bottom(self):
+        rule = ExtremeRule(top_n=2, bottom_n=2, fill_mode="count", fill_value=0,
+                           value_mode="signed")
+        picked = rule.sample(self._signed_df(), "__净额__")
+        amts = set(picked["__净额__"])
+        # 最大2笔：5000, 3000；最小2笔：-9000, -800（红冲行）
+        assert amts == {5000, 3000, -9000, -800}
+
+    def test_abs_mode_default_unchanged(self):
+        """不传 value_mode 时默认 abs：最大端含计提-9000，最小端是绝对值最小（100,200）"""
+        rule = ExtremeRule(top_n=2, bottom_n=2, fill_mode="count", fill_value=0)
+        picked = rule.sample(self._signed_df(), "__净额__")
+        net = set(picked["__净额__"])
+        # abs最大2笔: 9000(计提), 5000；abs最小2笔: 100, 200
+        assert net == {-9000, 5000, 100, 200}
+
+    def test_signed_mode_red_rows_stable_in_bottom(self):
+        """带符号口径下，红冲行（净额为负）稳定进入最小端，不会被漏掉"""
+        rule = ExtremeRule(top_n=3, bottom_n=3, fill_mode="count", fill_value=0,
+                           value_mode="signed")
+        picked = rule.sample(self._signed_df(), "__净额__")
+        net = set(picked["__净额__"])
+        assert {-9000, -800, -500} <= net  # 三笔负数全部进最小端
+
+    def test_signed_mode_bottom_never_mixes_positives(self):
+        """负数不足N笔时最小端只全取负数，不拿小正数凑数"""
+        rule = ExtremeRule(top_n=1, bottom_n=5, fill_mode="count", fill_value=0,
+                           value_mode="signed")
+        picked = rule.sample(self._signed_df(), "__净额__")
+        net = set(picked["__净额__"])
+        bottom = {v for v in net if v < 0}
+        assert bottom == {-9000, -800, -500}  # 只有3笔负数，全取
+        assert net == {-9000, -800, -500, 5000}  # 最大端=最大正数1笔，无小正数混入
+
+    def test_signed_mode_no_negatives_bottom_empty(self):
+        """全部为正数时最小端为空，不报错"""
+        df = pd.DataFrame({
+            "凭证号": range(1, 4),
+            "借方金额": [100.0, 5000.0, 300.0],
+            "贷方金额": [0, 0, 0],
+        })
+        df["__净额__"] = df["借方金额"] - df["贷方金额"]
+        rule = ExtremeRule(top_n=2, bottom_n=5, fill_mode="count", fill_value=0,
+                           value_mode="signed")
+        picked = rule.sample(df, "__净额__")
+        assert len(picked) == 2
+        assert (picked["__净额__"] > 0).all()
+
+    def test_signed_mode_overlap_dedup(self):
+        """两端数量之和超过总行数时去重，不产生重复行"""
+        rule = ExtremeRule(top_n=20, bottom_n=20, fill_mode="count", fill_value=0,
+                           value_mode="signed")
+        df = self._signed_df()
+        picked = rule.sample(df, "__净额__")
+        assert len(picked) == len(df)
+        assert not picked["凭证号"].duplicated().any()
+
+    def test_build_sample_rule_extreme_value_mode(self):
+        rule = build_sample_rule("extreme", {
+            "top_n": 5, "bottom_n": 5, "fill_mode": "count", "fill_value": 0,
+            "value_mode": "signed",
+        })
+        assert isinstance(rule, ExtremeRule)
+        assert rule.value_mode == "signed"
+        rule2 = build_sample_rule("extreme", {
+            "top_n": 5, "bottom_n": 5, "fill_mode": "count", "fill_value": 0,
+        })
+        assert rule2.value_mode == "abs"
+
+
 class TestCounterpartInSampling:
     """对方科目应在完整数据上计算，避免过滤/抽样导致凭证不完整而为空"""
 

@@ -254,25 +254,42 @@ class MaxCountRule(SampleRule):
 
 
 class ExtremeRule(SampleRule):
-    """两端抽样：金额绝对值最大N笔 + 最小N笔，剩余按比例/指定补抽"""
+    """两端抽样：最大N笔 + 最小N笔，剩余按比例/指定补抽
+
+    value_mode 排序口径:
+        "abs"    按净额绝对值（默认）：最大=绝对值最大，最小=绝对值最小
+        "signed" 正负分开取：最大端=净额为正的行中最大前N笔，
+                 最小端=净额为负的行中最小（最负）前N笔；
+                 某方向不足N笔时全取该方向，不混入另一方向
+    """
     def __init__(self, top_n: int, bottom_n: int, fill_mode: str, fill_value: float,
-                 group_col: str = ""):
+                 group_col: str = "", value_mode: str = "abs"):
         super().__init__(mode="extreme", group_col=group_col)
         self.top_n = int(top_n)
         self.bottom_n = int(bottom_n)
         self.fill_mode = fill_mode
         self.fill_value = float(fill_value)
+        self.value_mode = value_mode if value_mode in ("abs", "signed") else "abs"
 
     def _sample_one(self, df: pd.DataFrame, amount_col: str) -> pd.DataFrame:
         if df.empty:
             return df
-        df_sorted = df.sort_values(amount_col, key=abs, ascending=False)
-        top = df_sorted.head(self.top_n)
-        bottom = df_sorted.tail(self.bottom_n)
+        if self.value_mode == "signed":
+            # 带符号口径（正负分开取）：最大端只从正数取，最小端只从负数取，
+            # 某方向不足N笔时全取该方向（净额为0的行已在预处理剔除）
+            pos = df[df[amount_col] > 0]
+            neg = df[df[amount_col] < 0]
+            top = pos.sort_values(amount_col, ascending=False).head(self.top_n)
+            bottom = neg.sort_values(amount_col, ascending=True).head(self.bottom_n)
+        else:
+            df_sorted = df.sort_values(amount_col, key=abs, ascending=False)
+            top = df_sorted.head(self.top_n)
+            bottom = df_sorted.tail(self.bottom_n)
         mandatory_ids = set(top.index) | set(bottom.index)
         remaining = df[~df.index.isin(mandatory_ids)]
         if remaining.empty:
-            return pd.concat([top, bottom]).drop_duplicates()
+            combined = pd.concat([top, bottom])
+            return combined[~combined.index.duplicated(keep="first")].reset_index(drop=True)
 
         if self.fill_mode == "ratio":
             n_extra = int(round(len(remaining) * self.fill_value))
@@ -280,9 +297,13 @@ class ExtremeRule(SampleRule):
             n_extra = int(self.fill_value)
         n_extra = max(0, min(n_extra, len(remaining)))
         if n_extra == 0:
-            return pd.concat([top, bottom]).drop_duplicates()
+            combined = pd.concat([top, bottom])
+            return combined[~combined.index.duplicated(keep="first")].reset_index(drop=True)
         extra = remaining.sample(n=n_extra, random_state=42)
-        return pd.concat([top, bottom, extra], ignore_index=True)
+        combined = pd.concat([top, bottom, extra])
+        # 两端数量之和超过总行数时 top/bottom 可能重叠，按原始行索引去重
+        combined = combined[~combined.index.duplicated(keep="first")]
+        return combined.reset_index(drop=True)
 
 
 class FullRule(SampleRule):
@@ -318,8 +339,11 @@ class StratifiedRule(SampleRule):
     - 不在任何层区间内的行不进入抽查结果
     """
 
-    def __init__(self, tiers: list[dict] | None, pick_mode: str = "random"):
-        super().__init__(mode="stratified")
+    def __init__(self, tiers: list[dict] | None, pick_mode: str = "random",
+                 group_col: str = ""):
+        # 与 ExtremeRule 保持一致：group_col 在构造时传入基类，
+        # 避免调用方在构造后再手动挂属性（也是 mypy 类型错误的根因）
+        super().__init__(mode="stratified", group_col=group_col)
         self.pick_mode = pick_mode if pick_mode in ("random", "top_n") else "random"
         self.tiers: list[tuple[float, float, int]] = []
         for t in tiers or []:
@@ -389,23 +413,25 @@ def build_sample_rule(mode: str, params: dict) -> SampleRule:
             min_count=params.get("min_count", 1),
         )
     if mode == "extreme":
-        rule = ExtremeRule(
+        # group_col 直接在构造时传入，不再构造后赋值
+        return ExtremeRule(
             top_n=params.get("top_n", 10),
             bottom_n=params.get("bottom_n", 5),
             fill_mode=params.get("fill_mode", "ratio"),
             fill_value=params.get("fill_value", 0.1),
+            group_col=params.get("group_col", ""),
+            value_mode=params.get("value_mode", "abs"),
         )
-        rule.group_col = params.get("group_col", "")
-        return rule
     if mode == "full":
         return FullRule()
     if mode == "stratified":
-        rule = StratifiedRule(
+        # 直接返回，不复用上一分支的变量名 rule（否则 mypy 流式分析
+        # 会把 rule 定型为 ExtremeRule，赋 StratifiedRule 时报 assignment 错误）
+        return StratifiedRule(
             tiers=params.get("tiers", []),
             pick_mode=params.get("pick_mode", "random"),
+            group_col=params.get("group_col", ""),
         )
-        rule.group_col = params.get("group_col", "")
-        return rule
     return SampleRule(mode=mode)
 
 

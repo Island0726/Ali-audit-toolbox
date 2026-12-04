@@ -15,9 +15,14 @@ DEST="$BACKUP_ROOT/$NAME"
 mkdir -p "$DEST"
 cd "$PROJECT_ROOT"
 
-# 复制除 .git 和 backups 外的所有文件
+# 复制除 .git 和 backups 外的所有文件；排除虚拟环境、缓存目录等与回滚无关的内容，
+# 否则备份又慢又大（曾因 .venv-build 上万小文件导致备份超时中断）
 rsync -a --exclude='.git' --exclude='backups' --exclude='__pycache__' \
-  --exclude='.pytest_cache' --exclude='dist' --exclude='build' \
+  --exclude='.pytest_cache' --exclude='.mypy_cache' --exclude='.ruff_cache' \
+  --exclude='dist' --exclude='build' \
+  --exclude='.venv' --exclude='.venv-*' --exclude='*.egg-info' \
+  --exclude='.DS_Store' \
+  --exclude='*.app' \
   ./ "$DEST/"
 
 # 保存 git 状态快照

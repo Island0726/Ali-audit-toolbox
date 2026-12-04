@@ -5,6 +5,130 @@
 
 ---
 
+## 2026-12-04 全项目审计修复：P0×6 + P1×11 + P2×12 共 29 条（数据灭失/静默错误/性能/安全）
+
+**改动内容**（按优先级，每条均配测试）：
+
+**P0 严重（数据灭失/静默错误）**
+- P0-4 `core/utils.py` 新增 `unique_sheet_name()`：sheet 名截断 31 字后去重加序号；`ui/sample_tool.py` 凭证抽查分 sheet 保存改用它。原 bug：两个一级科目前 31 字相同→openpyxl 静默覆盖→抽样数据丢失
+- P0-3 `core/tbd_app.py` 报表口径 `standard` 移到主线程预读，worker 不再跨线程读 `standard_combo` 控件（原可能打标口径静默取错）
+- P0-5 新增 `tests/test_bankflow_matching_layers.py`：银行流水 L2（摘要精准）/L7b（N:M 汇总）/L8反向 三层补 9 个测试，经变异检验确认有效
+- P0-6 `core/bankflow_engine.py` 把最大余数法 `allocate` 提取为模块级纯函数 `largest_remainder_allocate()`，新增 `tests/test_allocate.py` 10 个非整除/极小值/大额/高精度参数化护栏
+- P0-7 `core/bankflow_engine.py` 修 16 处 B023 闭包捕获循环变量（默认参数绑定）；实测跨月配对不受影响
+- P0-8 新增 `tests/test_tbd_splitter.py`：`split_by_company` 7 个行为测试（防串户、行数守恒、未匹配告警、文件名消毒、缺列报错、负责人列）
+
+**P1 高（卡死/崩溃/性能）**
+- P1-1 新增 `ui/_worker_base.py` 通用后台线程基类；link/rename/bankflow/ali_journal 四工具耗时操作移出主线程
+- P1-2 `ui/journal_tool.py` 批量填充下拉框加 `blockSignals` + 300ms 防抖，消除 N+1 次全量重算
+- P1-3 **性能根因** `core/utils.py` 表头识别加 `nrows`：`smart_header_row` 5.41s→0.09s、`find_best_sheet`(8 sheet) 53.42s→0.29s
+- P1-4 `ui/link_tool.py` 删除业务逻辑里的 `processEvents()`（防事件重入触发破坏性写入）
+- P1-5 `ui/tbd_merge_tool.py` `_MergeBridge` 删除持有控件的 `_log`、bridge 加 parent、传文件快照
+- P1-6 `ui/aging_tool.py` 事件过滤器配对移除、AgingWorker 不设 parent 防双重删除
+- P1-7 `core/utils.py` 新增 `write_dataframe_atomic()`/`write_sheets_atomic()`（临时文件+os.replace）；`core/tbd_splitter.py` 输出改原子写；`WorkerSignals` 加 parent
+- P1-8 `core/db_connector.py` 加 `read_timeout=60`；`ui/sample_tool.py` SQL 只选已映射列、DB_LOAD_LIMIT 降至 2 万、查询入后台线程
+- P1-9 `tests/test_db_connector.py` 补 query/list_tables/密码转义/表名防注入 18 个测试
+- P1-10 `core/journal_engine.py` 新增唯一凭证号撞号检测 `get_voucher_collisions()`（只提示不改写，交用户判断）
+- P1-11 新增 `tests/test_theme_populate.py`：`populate_table` 金额列空串/千分位/None/非数值 8 个测试
+
+**P2 中（安全/配置/架构/文档）**
+- P2-1 `core/tbd_tagger.py` 输出路径用 `safe_name` 消毒，修板块名含 `/` 逃出输出目录
+- P2-2 `ui/sample_tool.py` 勾选「保存密码」弹明文存储确认框
+- P2-3 `core/tbd_config.py` 配比表记忆目录只留最近 5 份，防敏感数据无限堆积
+- P2-4 新增 `core/error_handler.py` 全局异常兜底+日志，接入 `main.py`
+- P2-5 xlsx 导出统一走原子写+公式注入防护（journal/ali_journal 单表、sample/bankflow 多表）
+- P2-6 版本号统一：spec 读 `core/VERSION`，NSIS 默认 1.0.1（保持 UTF-8 BOM）
+- P2-7 新增 `requirements.lock` 固定依赖版本
+- P2-8 `pyproject.toml` 配覆盖率门槛（fail_under=60，不强制加 addopts 避免无 pytest-cov 时报错）
+- P2-9 新增 `tests/conftest.py` 统一 qapp fixture，删除 12 个文件重复定义
+- P2-10 新增 `core/version.py`；`core/tbd_app.py`（界面）迁至 `ui/tbd_app_widget.py`，core/ 引擎层不再含业务 UI
+- P2-11 文档测试数字改为「以实测为准」（AGENTS.md/交接文档）
+- P2-12 `core/bankflow_engine.py` 全局警告抑制改 IO 边界局部抑制
+
+**另**：修复子代理引入的 18 个 mypy 类型告警 + bankflow 4 个历史告警（mypy 现 0 错误）
+
+**为什么要做**：全面审计发现数据灭失级缺陷（丢宏/备份覆盖/串户）与静默错误（口径错/sheet 覆盖）直接威胁审计底稿可靠性，且性能根因使大文件不可用
+
+**备份路径**：`backups/P0修复前_20261022`
+
+**验证**：全套测试 **445 passed**（修复前 306，新增 139 个）；ruff **0 错误**（修复前 19）；mypy **0 错误**（修复前 4+子代理 18）。性能实测：表头识别 5.41s→0.09s、多 sheet 选表 53.42s→0.29s。关键测试均经变异检验确认能捕获回归
+
+---
+
+## 2026-10-21 修复 pandas 3.x 下控制字符漏清洗；构建环境固定 Python 3.12；macOS 打包（含账龄分析新功能）
+
+**改动内容**：
+- `core/utils.py`：`strip_illegal_excel_chars` 改用 `pd.api.types.is_string_dtype` 判断字符串列（原 `dtype == object` 写法在 pandas 3.x 下漏判——新版 `read_csv` 默认返回 StringDtype），修复含控制字符的 CSV 导出 xlsx 时 openpyxl 报错「xx cannot be used in worksheets」；与同文件 `sanitize_csv_cells` 写法对齐，旧版 pandas 行为不变
+- `Makefile`：`PYTHON` 变量固定优先用 `/opt/homebrew/bin/python3.12`——Python 3.14 + PySide6 6.12 存在原生崩溃（UI 测试一跑 QApplication 即 Abort trap 6），3.12 下 306 个测试全部通过
+- `start_mac.sh`：启动优先级改为 `.venv-build`（依赖最全）→ Python 3.12 → 系统 3.9 → 兜底 python3，避免误用会崩溃的 3.14 环境
+- `scripts/backup.sh`：排除规则补充 `.venv`/`.venv-*`/`.mypy_cache`/`.ruff_cache`/`*.app`/`.DS_Store`——此前备份曾因复制 1.5G 虚拟环境而超时中断（生成不完整备份），且 `.实验_icloud` 里的旧打包 .app 被带进备份导致目录臃肿
+- macOS 重新打包：`dist/心动tool.app` 含账龄分析等全部最新功能
+
+**为什么要做**：账龄分析新功能开发后需要重新打包交付；打包前跑测试发现 2 个环境问题（备份脚本中断、3.14 崩溃）和 1 个真实兼容性 bug，一并处理
+
+**备份路径**：`backups/修复控制字符清洗兼容pandas3`
+
+**验证**：Python 3.12 环境全套测试 306 个 PASS（修复后含 `test_csv_control_chars_stripped`，修复前该用例在 pandas 3.x 下必失败）；改动文件 ruff 0 告警；mypy 仅 bankflow 4 条历史告警未新增；备份脚本重跑成功（86 文件 / 1.0M）
+
+---
+
+## 2026-10-19 新增账龄分析工具（Excel拖放、应收应付一站式）
+
+**改动内容**：
+- `core/aging_types.py`：数据类与三套无缺口区间预设（通用/短账龄/长账龄）
+- `core/aging_engine.py`：列识别、严格输入校验、严格FIFO与最早发生日双算法，按公司×科目×往来单位×币种分组，反向余额以负数分档并标注，勾稽表核对期初+净发生、分档合计与账面期末
+- `core/bad_debt.py`：仅正常借方应收类测算；0%与未设置区分，未知账龄与未设置率列示“待评估金额”，应付/预付/反向列示“不适用自动计提”
+- `core/aging_sampler.py`：规则函证选样，应收应付均适用；规则叠加保留全部理由；覆盖率按公司×币种绝对余额计算；跨公司同名单位按完整组键独立处理
+- `core/aging_export.py`：8 sheet底稿导出（明细/汇总/未结明细/勾稽/坏账测算/函证选样/选样覆盖/参数），全部单元格文本化防公式注入，临时文件+原子替换
+- `ui/aging_tool.py`：4页签配置（数据与列映射、计算参数、区间与坏账率、函证选样规则），表头行可调，切换工作表即重读；7个结果预览表（预览1000行）；后台线程计算且任务中禁止加载/关闭；导出走文件对话框防覆盖原文件；区间和坏账率预设保存/载入（QStandardPaths）
+- `ui/main_window.py`：侧边栏新增「⏳ 账龄分析」入口
+- `tests/`：新增47个TDD用例（引擎22 + 审计规则10 + UI 15）
+- `docs/superpowers/plans/2026-10-12-aging-analysis.md`、`docs/账龄分析使用说明.md`
+
+**关键决策**（与用户对齐）：
+1. 双算法：严格FIFO（默认，逐笔冲销）+ 最早发生日（简化估算）
+2. 仅Excel；应收应付均支持，函证选样也覆盖应付
+3. 一站式：账龄 + 坏账测算 + 函证选样 + 覆盖率
+4. 反向余额保留在账龄分档并以负数表示，红冲/异常列标注；期初未提供原始日期时归入“账龄未知”
+5. 引擎+UI一体交付
+
+**算法说明**：账龄规则为独立审计实务实现，未与鼎信诺系统对照验证；导出含勾稽表和未结明细，可逐笔追溯。
+
+**备份路径**：`backups/aging-source-before-20261019`
+
+**验证**：全套测试 306 个 PASS（含账龄新增47个）；新增模块 ruff 0 告警、mypy 0 告警（bankflow 4条历史告警未新增）；端到端期初+发生场景：勾稽差额0，未结明细追溯到来源行；UI拖放→计算→导出→回读xlsx金额守恒。
+
+---
+
+
+## 2026-10-12 凭证抽查：xlsx 按工作表名关键词（序时账/TBD）自动选 sheet
+
+**改动内容**：
+- `core/utils.py`：`find_best_sheet` 新增可选参数 `name_keywords`——非空时优先按 sheet 名匹配（① 精确等于关键词，去首尾空格、大小写不敏感；② sheet 名包含关键词），无命中回退到原有表头关键词打分；未传时行为与旧版完全一致（银行流水/序时帐/重命名等共用工具不受影响）；新增内部函数 `_match_sheet_by_name`
+- `ui/sample_tool.py`：`_on_load_file` 选择 xlsx/xls/xlsm 时传入 `name_keywords=["序时账", "TBD"]`，自动选中首个命中的工作表并加载（用户仍可手动切换下拉框）
+- `tests/test_sheet_selector.py` 新增 `TestFindBestSheetByNameKeywords` 6 个用例（精确命中、包含命中 T2H-TBD、大小写不敏感、精确优先于包含、无命中回退打分、不传关键词行为不变）
+
+**为什么要做**：常青树账套 xlsx 第一个 sheet 是「资产负债表」，旧逻辑按表头打分虽能选对但依赖数据格式；按工作表名关键词（序时账/TBD）优先更直接、更稳定
+
+**备份路径**：`backups/manual_20261012_135316`
+
+**验证**：全量测试 225 个用例通过（含新增 6 个）；常青树真实文件 UI 冒烟：自动选中「序时账」并加载 43,482 行
+
+## 2026-10-12 两端抽样：新增排序口径「正负分开取」（正数最大N笔 + 负数最小N笔）
+
+**改动内容**：
+- `core/sample_engine.py` `ExtremeRule` 新增 `value_mode` 参数：
+  - `abs`（默认，现状）：按净额绝对值取两端
+  - `signed`（正负分开取）：最大端=净额为正的行中最大前N笔；最小端=净额为负的行中最小（最负）前N笔；**某方向不足N笔时全取该方向，不混入另一方向**（净额为0的行已在预处理剔除）
+- `build_sample_rule` 透传 `value_mode`；顺带修复两端数量之和超总行数时 top/bottom 重叠可能产生重复行的问题（按原始行索引去重）
+- `ui/sample_tool.py` 两端抽样面板新增「排序口径」二选一：按净额绝对值（默认）/正负分开取（正数最大N笔 + 负数最小N笔，不足全取）
+- `tests/test_sample_engine.py` 新增 `TestExtremeSignedMode` 7 个用例（最小端选最负、abs 默认不变、红冲行稳定进最小端、负数不足不拿正数凑数、无负数时最小端为空、重叠去重、build 透传）
+
+**为什么要做**：用户以常青树账套实测发现差异——贷方余额类科目（专项储备等）红冲行净额为负，绝对值口径下落在中间段两端都抽不到。用户明确需求为「正数最大的N笔 + 负数最小的N笔」，两方向各自独立取数。用常青树真实数据（专项储备_安全费用，98 行，其中负数仅 10 行）实测：负数端=全部 10 笔（6 笔计提 + 4 笔红冲，含此前绝对值口径漏掉的 0413/0238/0214 三笔红冲），正数端=最大 20 笔正数，无小正数混入
+
+**备份路径**：`backups/manual_20261012_132154`（初版带符号口径）、`backups/manual_20261012_133439`（改为正负分开取前）
+
+**验证**：全量测试 219 个用例通过（含新增 7 个）；常青树真实数据实测通过
+
 ## 2026-09-23 统一对方科目口径（打标 / 对方科目工具 / 凭证抽查）并恢复被覆盖的统一逻辑
 
 **改动内容**：

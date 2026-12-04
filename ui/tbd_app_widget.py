@@ -11,6 +11,7 @@ TBD 四费表打标工具 - 桌面应用（v0.0.2, PySide6）
   5. 打标完成后自动计算「对方科目」列（融入序时帐引擎，按公司代码+凭证分组）
 
 核心逻辑在 core/（tagger.py / splitter.py / config.py），零界面依赖。
+本文件为界面层（P2-10 由 core/tbd_app.py 迁来）：core/ 只留纯逻辑，界面统一放 ui/。
 """
 from __future__ import annotations
 
@@ -46,11 +47,8 @@ from core.tbd_splitter import split_by_company
 
 # ---- 核心模块 ----
 from core.tbd_tagger import TaggerError, tag_tbd
+from core.version import APP_VERSION  # 版本号统一由 core.version 读取 core/VERSION
 
-try:
-    APP_VERSION = Path(__file__).with_name("VERSION").read_text(encoding="utf-8").strip()
-except Exception:
-    APP_VERSION = "0.0.2"
 APP_TITLE = "TBD 四费表打标工具"
 
 KIND_LABELS = {
@@ -405,8 +403,13 @@ class TBDMainWidget(QWidget):
         split_flag = self.split_check.isChecked()
         sector = self.sector_name.text().strip()
         period = self.project_period.text().strip()
+        # 报表口径必须在主线程读取：worker 跑在子线程，跨线程读 QComboBox 是
+        # 未定义行为；且主线程日志打印与用户随后切换下拉框之间会产生口径不一致
+        standard = self.standard_combo.currentText()  # 新准则/旧制度
 
-        signals = WorkerSignals()
+        # 挂上 parent 并保存为成员：避免局部变量被回收后出现悬垂 QObject
+        signals = WorkerSignals(self)
+        self._signals = signals
         signals.log.connect(self._append_log)
         signals.progress.connect(self._update_progress)
         signals.done.connect(self._on_done)
@@ -415,7 +418,7 @@ class TBDMainWidget(QWidget):
 
         def worker():
             try:
-                standard = self.standard_combo.currentText()  # 新准则/旧制度
+                # standard 已在主线程捕获，这里直接用闭包变量，不再触碰控件
                 res = tag_tbd(files, acct, sector, period, out_dir,
                               log=signals.log.emit, progress=signals.progress.emit,
                               stop_event=self.stop_event, standard=standard)

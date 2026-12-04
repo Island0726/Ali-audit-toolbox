@@ -8,6 +8,10 @@ from PySide6.QtWidgets import QApplication
 
 
 def main() -> None:
+    # 全局异常兜底：未捕获异常写入本地日志，便于审计人员报障定位（P2-4）
+    from core.error_handler import install_excepthook
+    install_excepthook()
+
     app = QApplication(sys.argv)
     app.setApplicationName("心动tool")
     app.setStyle("Fusion")

@@ -40,7 +40,7 @@
 | GUI | PySide6 (Qt 6) |
 | 数据处理 | pandas、numpy、openpyxl（读写 Excel）、rapidfuzz（模糊匹配） |
 | 数据库 | MySQL（pymysql + SQLAlchemy），用于直接从数据库读取序时帐 |
-| 测试 | pytest（现有 136 个测试） |
+| 测试 | pytest（数量以 `pytest tests/ -q` 实测为准，不写死） |
 | 质量 | ruff（lint）、mypy（类型检查） |
 | 打包 | PyInstaller（macOS `.app` / Windows 单 EXE）+ NSIS（Windows 安装包）+ GitHub Actions |
 

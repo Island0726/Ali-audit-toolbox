@@ -4,7 +4,7 @@ from __future__ import annotations
 from PySide6.QtCore import Signal
 from PySide6.QtWidgets import QVBoxLayout, QWidget
 
-from core.tbd_app import TBDMainWidget
+from ui.tbd_app_widget import TBDMainWidget
 
 
 class TBDTool(QWidget):

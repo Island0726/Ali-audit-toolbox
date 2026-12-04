@@ -2,14 +2,6 @@
 from __future__ import annotations
 
 import pandas as pd
-import pytest
-from PySide6.QtWidgets import QApplication
-
-
-@pytest.fixture(scope="session")
-def qapp():
-    """提供界面测试需要的 QApplication。"""
-    return QApplication.instance() or QApplication([])
 
 
 class FakeDBConnector:

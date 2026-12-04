@@ -5,17 +5,9 @@ import os
 import tempfile
 
 import pytest
-from PySide6.QtWidgets import QApplication
 
 _app = None
 
-
-@pytest.fixture(scope="session")
-def qapp():
-    global _app
-    if _app is None:
-        _app = QApplication.instance() or QApplication([])
-    return _app
 
 
 class TestRenameTool:

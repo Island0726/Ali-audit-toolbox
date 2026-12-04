@@ -419,7 +419,37 @@ class JournalEngine:
 
         padded = voucher_nos.apply(pad4)
 
-        return year_str + "-" + month_str + "-" + type_col + "-" + padded
+        unique_id = year_str + "-" + month_str + "-" + type_col + "-" + padded
+        # 撞号检测：同一个唯一凭证号对应了多个**不同的原始凭证号**，
+        # 说明补零/类型占位把原本不同的凭证合并了。同一张凭证的多个借贷行
+        # 原始凭证号相同，不算撞号。这里只记录提示，不替用户改写凭证号——
+        # 因为「补零统一格式」和「保留原文区分凭证」哪个对，只有看原始账套才知道。
+        self._voucher_collisions = self._detect_voucher_collisions(unique_id, voucher_nos)
+        return unique_id
+
+    @staticmethod
+    def _detect_voucher_collisions(unique_id: pd.Series,
+                                    raw_voucher_nos: pd.Series) -> list[str]:
+        """返回唯一凭证号撞号的中文提示列表；无撞号返回空列表。"""
+        probe = pd.DataFrame({"uid": unique_id.to_numpy(),
+                              "raw": raw_voucher_nos.to_numpy()})
+        probe = probe[probe["uid"].astype(str) != ""]
+        if probe.empty:
+            return []
+        nunique = probe.groupby("uid")["raw"].nunique()
+        collided = nunique[nunique > 1]
+        messages = []
+        for uid in list(collided.index)[:20]:
+            raws = sorted(probe.loc[probe["uid"] == uid, "raw"].unique())
+            messages.append(
+                f"唯一凭证号 [{uid}] 对应了多个原始凭证号 {raws}，"
+                f"可能是补零或凭证类型未映射导致的撞号，请核对原始凭证"
+            )
+        return messages
+
+    def get_voucher_collisions(self) -> list[str]:
+        """取回最近一次生成唯一凭证号时检测到的撞号提示。"""
+        return getattr(self, "_voucher_collisions", [])
 
     def _split_levels(
         self,

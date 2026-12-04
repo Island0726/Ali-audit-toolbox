@@ -1,9 +1,6 @@
 """主题管理测试"""
 from __future__ import annotations
 
-import pytest
-from PySide6.QtWidgets import QApplication
-
 from core.theme import (
     DARK_PALETTE,
     LIGHT_PALETTE,
@@ -12,12 +9,6 @@ from core.theme import (
     get_stylesheet,
     theme_manager,
 )
-
-
-@pytest.fixture(scope="session")
-def qapp():
-    app = QApplication.instance() or QApplication([])
-    return app
 
 
 class TestThemePalettes:

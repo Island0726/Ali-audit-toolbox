@@ -3,7 +3,7 @@ from __future__ import annotations
 
 import os
 
-from PySide6.QtCore import Signal
+from PySide6.QtCore import QThread, Signal
 from PySide6.QtWidgets import (
     QButtonGroup,
     QCheckBox,
@@ -25,6 +25,7 @@ from PySide6.QtWidgets import (
 
 from core.link_engine import LinkEngine, LinkInfo
 from core.theme import PRIMARY_BUTTON_STYLE, get_text_color
+from ui._worker_base import WorkerThread
 
 
 class RadioGroup(QWidget):
@@ -64,6 +65,13 @@ class LinkTool(QWidget):
         self._engine = LinkEngine()
         self._files: list[str] = []
         self._links: dict[str, LinkInfo] = {}
+        self._worker: WorkerThread | None = None
+        self._busy = False
+        self._worker_handled = False
+        self._worker_success = None
+        self._worker_error = None
+        self._worker_done = None
+        self._execute_ok = False
         self._setup_ui()
 
     def _setup_ui(self) -> None:
@@ -149,11 +157,15 @@ class LinkTool(QWidget):
     # ── 公共方法 ──
 
     def set_folder_path(self, path: str) -> None:
+        if self._busy:
+            return
         self.edit_folder.setText(path)
         self._scan_files()
 
     def handle_dropped_file(self, path: str) -> None:
         """拖放文件夹到 LinkTool"""
+        if self._busy:
+            return
         if os.path.isdir(path):
             self.set_folder_path(path)
             return
@@ -163,39 +175,50 @@ class LinkTool(QWidget):
     # ── 内部方法 ──
 
     def _on_select_folder(self) -> None:
+        if self._busy:
+            return
         folder = QFileDialog.getExistingDirectory(self, "选择文件夹")
         if folder:
             self.edit_folder.setText(folder)
             self._scan_files()
 
     def _scan_files(self) -> None:
+        """在后台扫描文件夹，避免大目录把界面卡住。"""
+        if self._busy:
+            return
         path = self.edit_folder.text()
         if not path:
             return
-        try:
-            self._files = self._engine.scan_folder(
-                path, include_subfolders=self.check_subfolders.isChecked()
-            )
+        include_subfolders = self.check_subfolders.isChecked()
+        engine = self._engine
+        self.status_message.emit("正在扫描文件夹...")
+
+        def on_scanned(files: list[str]) -> None:
+            self._files = files
             self.label_file_count.setText(f"📊 {len(self._files)} 个 Excel 文件")
-            self.btn_scan.setEnabled(len(self._files) > 0)
+            self._refresh_actions()
             self.status_message.emit(f"已找到 {len(self._files)} 个 Excel 文件")
-        except Exception as e:
-            QMessageBox.critical(self, "错误", f"扫描文件夹失败:\n{e}")
+
+        self._start_worker(
+            lambda: engine.scan_folder(path, include_subfolders=include_subfolders),
+            on_scanned,
+            lambda message: QMessageBox.critical(self, "错误", f"扫描文件夹失败:\n{message}"),
+        )
 
     def _on_scan(self) -> None:
-        if not self._files:
+        if self._busy or not self._files:
             return
 
-        self.btn_scan.setEnabled(False)
+        # 主线程先拍快照，worker 里不再碰任何控件。
+        files = list(self._files)
+        engine = self._engine
         self.btn_scan.setText("扫描中...")
         self.progress_bar.setVisible(True)
         self.progress_bar.setMaximum(0)
         self.status_message.emit("正在扫描外部链接...")
-        from PySide6.QtWidgets import QApplication
-        QApplication.processEvents()
 
-        try:
-            self._links = self._engine.extract_links(self._files)
+        def on_scanned(links: dict[str, LinkInfo]) -> None:
+            self._links = links
             self._populate_link_table()
 
             total_links = len(self._links)
@@ -203,15 +226,21 @@ class LinkTool(QWidget):
             self.label_scan_result.setText(
                 f"找到 {total_links} 条唯外部链接，共 {total_occurrences} 处引用"
             )
-            self.btn_execute.setEnabled(total_links > 0)
+            self._refresh_actions()
             self.status_message.emit(f"扫描完成: {total_links} 条链接, {total_occurrences} 处引用")
-        except Exception as e:
-            QMessageBox.critical(self, "错误", f"扫描失败:\n{e}")
-        finally:
+
+        def on_finished() -> None:
             self.btn_scan.setText("🔍 扫描外部链接")
-            self.btn_scan.setEnabled(True)
             self.progress_bar.setVisible(False)
             self.progress_bar.setMaximum(100)
+            self._refresh_actions()
+
+        self._start_worker(
+            lambda: engine.extract_links(files),
+            on_scanned,
+            lambda message: QMessageBox.critical(self, "错误", f"扫描失败:\n{message}"),
+            on_finished,
+        )
 
     def _populate_link_table(self) -> None:
         self.link_table.setRowCount(len(self._links))
@@ -256,6 +285,8 @@ class LinkTool(QWidget):
             edit.setStyleSheet("")
 
     def _on_execute(self) -> None:
+        if self._busy:
+            return
         replacements: dict[str, str] = {}
         breaks: set[str] = set()
 
@@ -288,31 +319,160 @@ class LinkTool(QWidget):
         if reply != QMessageBox.Yes:
             return
 
-        self.btn_execute.setEnabled(False)
+        # 文件列表、替换表和断开表都在主线程取好，worker 只做纯文件处理。
+        files = list(self._files)
+        engine = self._engine
+        self._execute_ok = False
         self.progress_bar.setVisible(True)
-        self.progress_bar.setMaximum(len(self._files))
+        self.progress_bar.setMaximum(max(len(files), 1))
+        self.progress_bar.setValue(0)
         self.status_message.emit("正在执行...")
 
-        result = self._engine.execute(self._files, replacements, breaks)
+        def on_executed(result) -> None:
+            self._execute_ok = True
+            self.progress_bar.setValue(len(files))
+            summary = (
+                f"执行完成:\n"
+                f"  替换: {result.replaced} 处\n"
+                f"  断开: {result.broken} 处\n"
+                f"  失败: {result.failed}"
+            )
+            if result.errors:
+                summary += "\n\n错误详情:\n" + "\n".join(result.errors[:10])
+                if len(result.errors) > 10:
+                    summary += f"\n... 共 {len(result.errors)} 条错误"
 
-        self.progress_bar.setValue(len(self._files))
-        self.progress_bar.setVisible(False)
-        self.btn_execute.setEnabled(True)
+            QMessageBox.information(self, "执行结果", summary)
+            self.status_message.emit(
+                f"替换完成: {result.replaced} 替换, {result.broken} 断开, {result.failed} 失败"
+            )
 
-        summary = (
-            f"执行完成:\n"
-            f"  替换: {result.replaced} 处\n"
-            f"  断开: {result.broken} 处\n"
-            f"  失败: {result.failed}"
+        def on_finished() -> None:
+            self.progress_bar.setVisible(False)
+            self.progress_bar.setMaximum(100)
+            if self._execute_ok:
+                self._execute_ok = False
+                # 执行后重新扫描，保证列表展示的是文件当前状态。
+                self._on_scan()
+
+        self._start_worker(
+            lambda: engine.execute(files, replacements, breaks),
+            on_executed,
+            lambda message: QMessageBox.critical(self, "错误", f"执行失败:\n{message}"),
+            on_finished,
         )
-        if result.errors:
-            summary += "\n\n错误详情:\n" + "\n".join(result.errors[:10])
-            if len(result.errors) > 10:
-                summary += f"\n... 共 {len(result.errors)} 条错误"
 
-        QMessageBox.information(self, "执行结果", summary)
-        self.status_message.emit(
-            f"替换完成: {result.replaced} 替换, {result.broken} 断开, {result.failed} 失败"
-        )
+    # ── 后台任务公共方法 ──
 
-        self._on_scan()
+    def _start_worker(self, operation, on_success, on_error=None, on_finish=None) -> bool:
+        """启动后台任务；同一时间只允许一个。"""
+        if self._busy:
+            return False
+        self._busy = True
+        self._worker_handled = False
+        self._worker_success = on_success
+        self._worker_error = on_error
+        self._worker_done = on_finish
+        self._refresh_actions()
+
+        state: dict = {"done": False, "result": None, "error": None}  # value 混合 bool/None/str
+
+        def operation_with_state():
+            # 包一层记录结果，方便没有事件循环时同步取回。
+            try:
+                value = operation()
+            except Exception as exc:
+                state["done"] = True
+                state["error"] = str(exc)
+                raise
+            state["done"] = True
+            state["result"] = value
+            return value
+
+        worker = WorkerThread(operation_with_state)
+        self._worker = worker
+        worker.succeeded.connect(self._on_worker_succeeded)
+        worker.failed.connect(self._on_worker_failed)
+        worker.finished.connect(self._on_worker_finished)
+        worker.finished.connect(worker.deleteLater)
+        worker.start()
+
+        # 正式界面有事件循环，这里不会等待；脚本/测试直接调用时最多等 20ms，
+        # 让很快完成的任务能立刻拿到结果，慢任务仍然在后台继续跑。
+        if QThread.currentThread().loopLevel() == 0 and worker.wait(20) and state["done"]:
+            self._deliver_worker_result(worker, state)
+        return True
+
+    def _on_worker_succeeded(self, result) -> None:
+        worker = self.sender()
+        if worker is not self._worker or self._worker_handled:
+            return
+        self._worker_handled = True
+        callback = self._worker_success
+        if callback is not None:
+            try:
+                callback(result)
+            except Exception as exc:
+                QMessageBox.critical(self, "错误", f"处理结果失败:\n{exc}")
+        self._finish_worker(worker)
+
+    def _on_worker_failed(self, message: str) -> None:
+        worker = self.sender()
+        if worker is not self._worker or self._worker_handled:
+            return
+        self._worker_handled = True
+        callback = self._worker_error
+        if callback is not None:
+            callback(message)
+        else:
+            QMessageBox.critical(self, "错误", message)
+        self._finish_worker(worker)
+
+    def _on_worker_finished(self) -> None:
+        """兜底：成功/失败槽都没处理时，至少把界面恢复可操作。"""
+        worker = self.sender()
+        if worker is self._worker and not self._worker_handled:
+            self._finish_worker(worker)
+
+    def _deliver_worker_result(self, worker, state: dict) -> None:
+        """没有事件循环时，在主线程手动交付已经完成的结果。"""
+        if worker is not self._worker or self._worker_handled:
+            return
+        self._worker_handled = True
+        if state["error"] is not None:
+            callback = self._worker_error
+            if callback is not None:
+                callback(state["error"])
+            else:
+                QMessageBox.critical(self, "错误", state["error"])
+        else:
+            callback = self._worker_success
+            if callback is not None:
+                try:
+                    callback(state["result"])
+                except Exception as exc:
+                    QMessageBox.critical(self, "错误", f"处理结果失败:\n{exc}")
+        self._finish_worker(worker)
+
+    def _finish_worker(self, worker) -> None:  # worker 来自 sender()，只需 is 比较，不调用其方法
+        """只清理当前任务；回调里若又启动新任务，不能误清掉新任务。"""
+        if worker is not self._worker:
+            return
+        finish = self._worker_done
+        self._worker = None
+        self._busy = False
+        self._worker_handled = False
+        self._worker_success = None
+        self._worker_error = None
+        self._worker_done = None
+        self._refresh_actions()
+        if finish is not None:
+            finish()
+
+    def _refresh_actions(self) -> None:
+        """按 busy 状态和数据情况统一刷新按钮，避免漏恢复。"""
+        busy = self._busy
+        self.btn_select.setEnabled(not busy)
+        self.check_subfolders.setEnabled(not busy)
+        self.btn_scan.setEnabled(not busy and bool(self._files))
+        self.btn_execute.setEnabled(not busy and bool(self._links))

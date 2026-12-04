@@ -25,3 +25,16 @@ disable_error_code = ["attr-defined"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
+# 覆盖率门槛（P2-8）：需先 `pip install pytest-cov`，再运行：
+#   pytest --cov=core --cov=ui --cov-report=term-missing --cov-fail-under=60
+# 故意不把 --cov 写进 addopts：未装 pytest-cov 时写进去会让全套测试直接报错。
+
+[tool.coverage.run]
+source = ["core", "ui"]
+# 排除纯界面布局代码与自动生成的缓存
+omit = ["*/__pycache__/*"]
+
+[tool.coverage.report]
+# 覆盖率门槛：起步 60%，后续逐步提到 80%
+fail_under = 60
+show_missing = true
