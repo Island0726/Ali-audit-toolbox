@@ -104,14 +104,21 @@
 
 ## 常用命令
 
+> **环境约定（本机全局）**：所有项目共用 Homebrew 的系统 Python `/opt/homebrew/bin/python3`（3.15.2），
+> **不要在本项目里新建虚拟环境**。依赖已全部装在系统 Python 里（PySide6、pandas、numpy、openpyxl、
+> rapidfuzz、SQLAlchemy、PyMySQL、pytest、ruff、mypy、PyInstaller 等），
+> 直接 `python3 main.py` 即可运行。缺包就执行
+> `/opt/homebrew/bin/python3 -m pip install 包名`，装完全机立即可用。
+> 完整规则见全局说明文件的「共享 Python 环境规范」一节。
+
 ```bash
-# 安装依赖
-pip install -r requirements.txt          # 运行依赖
-pip install -r requirements-dev.txt      # 开发依赖（含 -r requirements.txt）
+# 安装依赖（装到系统 Python，不要新建 venv）
+/opt/homebrew/bin/python3 -m pip install -r requirements.txt          # 运行依赖
+/opt/homebrew/bin/python3 -m pip install -r requirements-dev.txt      # 开发依赖（含 -r requirements.txt）
 
 # 运行程序（macOS）
 ./start_mac.sh
-python3 main.py
+/opt/homebrew/bin/python3 main.py
 
 # 测试 / 检查
 make test          # pytest tests/ -v（等价: python3 -m pytest tests/ -v）

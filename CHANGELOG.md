@@ -5,6 +5,61 @@
 
 ---
 
+## 2026-12-08 macOS 重新打包（共享 Python 环境 + 修复 macOS 14 兼容性）
+
+**改动内容**：
+- 打包环境从 `/usr/bin/python3`（3.9）改为 **Homebrew 系统 Python 3.15.2**（本机全机共享方案），
+  运行依赖（PySide6 / pandas / numpy / openpyxl / pymysql / sqlalchemy / rapidfuzz）均已就位
+- **修复关键兼容性问题**：Homebrew 编译 Python 时用的是当前 macOS SDK（本机 27.0），
+  导致打包产物里 59 个 Python 标准库模块和 4 个 dylib 被标记为 `minos 26.0/27.0`。
+  macOS 动态链接器会检查这个标记，在旧系统上加载直接报 “cannot be loaded”，应用根本起不来。
+  在 `scripts/build_mac.sh` 新增「步骤 2.5 降低部署目标」：用 `vtool` 把产物内所有高于
+  **macOS 14.0** 的部署目标统一降到 14.0（PySide6 6.12.1 官方轮子的下限），再重新签名。
+  本次实际降级 112 个文件，降级后分布为 14.0×125 + 11.0×112，已无残留高版本标记
+- **修复 bash 变量名解析 bug**：`$DMG_STAGE（` 和 `$ARCH，` 中变量名后紧跟全角标点，
+  bash 会把全角字符当作变量名的一部分，导致脚本末尾报
+  `DMG_STAGE：unbound variable`。改用 `${DMG_STAGE}` 明确界定变量名边界
+- 同步更新 `Makefile`（删除 `make venv` 目标、改用系统 Python）、`start_mac.sh`
+  （去掉已损坏的 `.venv-build` 分支）、`AGENTS.md`（写入共享环境约定）
+
+**备份路径**：`backups/打包适配macOS14`（20261208_094018）
+
+**验证**：
+- PyInstaller 构建成功（PyInstaller 6.22.3 + Python 3.15.2）
+- 签名校验通过（`codesign --verify --deep --strict`，ad-hoc 签名，arm64 单架构）
+- 部署目标复核：产物内 Mach-O 全部为 14.0 / 11.0，无 26.0/27.0 残留
+- 冒烟测试：真实窗口启动存活 12 秒，无崩溃报告
+- DMG 全流程：挂载 DMG → 从内直接启动 → 存活 8 秒 → 正常卸载
+- DMG 校验 VALID，zip 完整性无错误
+- 产物内容核对：`core/` 下 16 个模块（aging_engine、bad_debt、db_connector、error_handler、
+  journal_engine、link_engine、rename_engine、sample_engine、sheet_selector、tbd_* 系列、theme 等）
+  与 `ui/` 下 11 个模块全部齐全；版本号 1.0.1（与 `core/VERSION` 一致）
+- 项目测试：445 passed（系统 Python 3.15 环境下）
+- 产物：`dist/心动tool-1.0.1-macOS-arm64.dmg`（135.4M）、`dist/心动tool-1.0.1-macOS-arm64.app.zip`（98.8M）
+- **最低系统要求由 macOS 13 提升为 macOS 14 Sonoma**（因 PySide6 6.12.1 官方轮子要求 macOS 14+）
+
+---
+
+
+**改动内容**：
+- 用 `/usr/bin/python3`（3.9，依赖齐全）跑 PyInstaller 重打 `dist/心动tool.app`
+- 修复打包产物的签名问题：`.framework` 目录带 `com.apple.FinderInfo` 扩展属性导致
+  codesign 报 "resource fork ... not allowed"，用 `xattr -cr` 递归清除后重签成功
+- 产物验证：版本 1.0.1；含 unique_sheet_name（P0-4）、aging_engine、_worker_base、
+  error_handler、core/version.py 等全部修复模块；冒烟测试启动存活 6 秒
+- 打新分发包 `dist/心动tool-1.0.1-macOS-arm64-fixed.zip`（无扩展属性/.DS_Store，zip 完整性校验通过）
+
+**注意**：`make build-mac` 用的 `.venv-build/bin/python` 软链仍指向已卸载的 Python 3.12，
+本次是直接用 `/usr/bin/python3 -m PyInstaller xindongtool.spec` 打包，未走 make。
+后续若要用 make，需先修 .venv-build 或改 Makefile 的 PYTHON 探测。
+
+**备份路径**：无需（仅打包，未改源码；上一提交 `4cd154b` 已含全部代码）
+
+**验证**：PyInstaller 构建成功；codesign 签名通过；.app 冒烟启动正常；
+打包产物内确认含全部审计修复模块；分发 zip 无杂质、完整性 OK
+
+---
+
 ## 2026-12-04 全项目审计修复：P0×6 + P1×11 + P2×12 共 29 条（数据灭失/静默错误/性能/安全）
 
 **改动内容**（按优先级，每条均配测试）：

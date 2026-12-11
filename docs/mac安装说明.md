@@ -28,12 +28,20 @@
 > ⚠️ **Intel 芯片的 Mac 用不了这个包。** 因为软件依赖的数据处理组件（numpy、pandas、rapidfuzz）目前只编译了 Apple 芯片版本。
 > 如果你用的是 Intel Mac，请联系发你软件的人，需要单独做一个 Intel 版本。
 
-### 条件 2：系统必须是 macOS 13 Ventura 或更新
+### 条件 2：系统必须是 macOS 14 Sonoma 或更新
 
-同样在「关于本机」窗口里看，会显示 `macOS 13.x` / `14.x` / `15.x` / `26.x` 之类。
+同样在「关于本机」窗口里看，会显示 `macOS 14.x` / `15.x` / `26.x` / `27.x` 之类。
 
-- macOS 13、14、15、26 → ✅ 可以
-- macOS 12（Monterey）及更早 → ❌ 装不了，需要先升级系统
+- macOS 14、15、26、27 → ✅ 可以
+- macOS 13（Ventura）及更早 → ❌ 装不了，需要先升级系统
+
+> **为什么从 macOS 13 提到了 14？**
+> 2026-12-08 重新打包时改用了 Homebrew 的 Python 3.15.2 + PySide6 6.12.1。
+> PySide6 6.12.1 的官方安装包（wheel）本身就要求 macOS 14.0 以上，
+> 打包脚本已把产物的部署目标统一降到 macOS 14.0（这是能跑的最低值）。
+>
+> **2026-12-08 决定：只做 macOS 14+ 的版本，不再维护 macOS 13 的兼容包。**
+> 所以 macOS 13 的同事请直接升级系统，不需要另外提供旧版本。
 
 ---
 
@@ -178,9 +186,10 @@ A：分三步，前一步是必须的，后两步是清残留（不清也不影�
 | 项 | 实测值 |
 |---|---|
 | 打包命令 | `bash scripts/build_mac.sh` |
-| 产物 | `dist/心动tool-1.0.0-macOS-arm64.dmg`（73MB）+ `dist/心动tool-1.0.0-macOS-arm64.app.zip`（62MB），.app 未压缩 164MB |
+| 产物 | `dist/心动tool-1.0.1-macOS-arm64.dmg`（135MB）+ `dist/心动tool-1.0.1-macOS-arm64.app.zip`（99MB），.app 未压缩 236MB |
 | 架构 | **arm64 仅此一种**（`Format=app bundle with Mach-O thin (arm64)`） |
-| 最低系统 | macOS 13 Ventura（Qt 6.10.3 二进制实测 `minos 13.0`） |
+| 最低系统 | macOS 14 Sonoma（产物内 Mach-O 实测全部为 `minos 14.0` / `11.0`） |
+| 打包环境 | Homebrew 系统 Python 3.15.2 + PySide6 6.12.1 + PyInstaller 6.22.3 |
 | 签名 | ad-hoc（`Signature=adhoc`、`TeamIdentifier=not set`），**未做 Apple 公证** |
 | Gatekeeper | `spctl -a -vvv -t exec` 结果为 `rejected` —— **未公证时这是必然的、预期的结果** |
 | 构建目录 | `~/Library/Caches/xindongtool-build/` |

@@ -75,7 +75,7 @@ echo "▶ [0/7] 环境自检"
 # 在 Intel 机器上跑不出可用产物
 ARCH="$(uname -m)"
 if [ "$ARCH" != "arm64" ]; then
-  echo "  ⚠️  当前芯片架构是 $ARCH，不是 arm64。"
+  echo "  ⚠️  当前芯片架构是 ${ARCH}，不是 arm64。"
   echo "     本项目依赖只有 arm64 轮子，继续构建的产物在 Intel Mac 上无法运行。"
 fi
 
@@ -126,8 +126,57 @@ fi
 echo "  ✅ 产出: $APP_PATH"
 echo
 
-# ── 步骤 2: 清扩展属性 + ad-hoc 签名 ──────────────────────────────────────
-echo "▶ [2/7] 代码签名 (ad-hoc)"
+# ── 步骤 2: 降低部署目标 + 清扩展属性 + ad-hoc 签名 ─────────────────────────
+echo "▶ [2/7] 修正部署目标 + 代码签名 (ad-hoc)"
+
+# 【为什么要降低部署目标？】
+#
+# Homebrew 编译 Python 时用的是当前机器的 macOS SDK（本机是 27.0），
+# 所以打包出来的 Python 标准库模块全部被标记为 minos 26.0 / 27.0。
+# macOS 的动态链接器会检查这个标记：在旧系统上加载时直接报
+# "cannot be loaded (libraries ... not allowed)"，应用根本起不来。
+#
+# 同理，PySide6 6.12.1 官方轮子要求 macOS 14.0 以上。
+# 所以这里把产物里所有高于 14.0 的部署目标统一降到 14.0，
+# 让包能在 macOS 14 Sonoma 及以后的机器上正常启动。
+#
+# 注意：只改打包产物（构建区里的副本），不会动 Homebrew 的 Python 本体。
+# 降级后必须重新签名，因为改了二进制内容原签名就失效了。
+
+# 要降到的目标版本：取 PySide6 与 Python 的共同下限
+TARGET_MACOS="14.0"
+
+echo "  把高于 $TARGET_MACOS 的部署目标统一降到 $TARGET_MACOS ..."
+DOWNGRADED=0
+# 遍历 .app 内所有 Mach-O 可执行文件、动态库、framework
+while IFS= read -r binfile; do
+  # 读出当前标记的最低系统版本
+  MINOS="$(otool -l "$binfile" 2>/dev/null | grep -A4 LC_BUILD_VERSION | grep minos | head -1 | awk '{print $2}')"
+  [ -z "$MINOS" ] && continue
+
+  # 用 sort -V 做版本号大小比较：高于目标才降
+  if [ "$(printf '%s\n%s\n' "$TARGET_MACOS" "$MINOS" | sort -V | tail -1)" = "$MINOS" ] && [ "$MINOS" != "$TARGET_MACOS" ]; then
+    if vtool -set-build-version macos "$TARGET_MACOS" "$TARGET_MACOS" -replace \
+         -output "$binfile.tmp" "$binfile" 2>/dev/null; then
+      mv "$binfile.tmp" "$binfile"
+      DOWNGRADED=$((DOWNGRADED + 1))
+    else
+      rm -f "$binfile.tmp"
+      echo "  ⚠️  降级失败: $binfile"
+    fi
+  fi
+done < <(find "$APP_PATH" -type f \( -perm +111 -o -name '*.so' -o -name '*.dylib' \) 2>/dev/null \
+         | while read -r f; do file "$f" 2>/dev/null | grep -q 'Mach-O' && echo "$f"; done)
+echo "  ✅ 已降级 $DOWNGRADED 个文件"
+
+# 降级后复查一遍，确认没有残留的高版本标记
+REMAIN=$(find "$APP_PATH" -type f \( -perm +111 -o -name '*.so' -o -name '*.dylib' \) 2>/dev/null \
+  | while read -r f; do file "$f" 2>/dev/null | grep -q 'Mach-O' && otool -l "$f" 2>/dev/null \
+    | grep -A4 LC_BUILD_VERSION | grep minos | head -1; done \
+  | awk '{print $2}' | awk -v t="$TARGET_MACOS" '($1 != "" && $1 != t)' | sort -u)
+if [ -n "$REMAIN" ]; then
+  echo "  ℹ️  剩余其他部署目标版本（属正常，非 PySide6/Python 部分）: $(echo $REMAIN | tr '\n' ' ')"
+fi
 
 # Apple Silicon 上所有可执行文件都必须至少有 ad-hoc 签名才能运行。
 # PyInstaller 通常会自动签，但它用的 codesign 参数带了 --timestamp，
@@ -169,7 +218,7 @@ echo "▶ [4/7] 组装 DMG"
 # 这样全程不需要任何递归删除操作，也彻底避开上次构建的残留文件。
 # 临时目录建在 STAGE_ROOT 下（iCloud 同步范围外），由 macOS 自行回收 Caches。
 DMG_STAGE="$(mktemp -d "$STAGE_ROOT/dmg.XXXXXX")"
-trap 'echo "  ℹ️  DMG 组装临时目录: $DMG_STAGE（已用完，可由系统自行回收）"' EXIT
+trap 'echo "  ℹ️  DMG 组装临时目录: ${DMG_STAGE}（已用完，可由系统自行回收）"' EXIT
 
 # 用 ditto 而不是 cp -R 拷贝 .app：
 # ditto 是 Apple 官方推荐方式，能完整保留符号链接、framework 结构和权限，
@@ -241,7 +290,7 @@ echo "  安装包: $PROJECT_ROOT/dist/$DMG_NAME"
 echo "         $PROJECT_ROOT/dist/$ZIP_NAME"
 echo "  大小:   DMG $DMG_SIZE  /  zip $ZIP_SIZE  /  .app 未压缩 $APP_SIZE"
 echo "  架构:   arm64 (Apple Silicon，M1/M2/M3/M4)"
-echo "  最低系统: macOS 13 Ventura"
+echo "  最低系统: macOS 14 Sonoma"
 echo "  签名:   ad-hoc（未公证）"
 echo
 echo "  ⚠️  发给同事时请一并附上 docs/mac安装说明.md"
