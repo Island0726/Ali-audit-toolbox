@@ -8,7 +8,6 @@ from PySide6.QtWidgets import (
     QButtonGroup,
     QCheckBox,
     QFileDialog,
-    QGroupBox,
     QHBoxLayout,
     QHeaderView,
     QLabel,
@@ -24,7 +23,7 @@ from PySide6.QtWidgets import (
 )
 
 from core.link_engine import LinkEngine, LinkInfo
-from core.theme import PRIMARY_BUTTON_STYLE
+from core.theme import PRIMARY_BUTTON_STYLE, make_card
 from ui._worker_base import WorkerThread
 
 
@@ -80,7 +79,7 @@ class LinkTool(QWidget):
         layout.setSpacing(12)
 
         # ── 文件夹选择 ──
-        folder_group = QGroupBox("选择文件夹")
+        folder_group = make_card("选择文件夹")
         folder_layout = QHBoxLayout(folder_group)
 
         self.edit_folder = QLineEdit()

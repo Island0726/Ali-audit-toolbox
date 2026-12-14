@@ -859,3 +859,35 @@ class TestMainWindowSidebarStyle:
         finally:
             w.close()
             w.deleteLater()
+
+
+class TestCardsAcrossTools:
+    """所有工具里的分组框都应换成卡片（make_card）"""
+
+    def test_no_bare_qgroupbox_in_ui(self):
+        """ui/ 下不应再有裸 QGroupBox( 构造（除了 make_card 内部）"""
+        import pathlib
+        ui_dir = pathlib.Path(__file__).resolve().parent.parent / "ui"
+        offenders = []
+        for py in ui_dir.glob("*.py"):
+            for lineno, line in enumerate(py.read_text(encoding="utf-8").splitlines(), 1):
+                stripped = line.strip()
+                if stripped.startswith("#"):
+                    continue
+                if "QGroupBox(" in stripped and "make_card" not in stripped:
+                    offenders.append(f"{py.name}:{lineno}")
+        assert offenders == [], f"仍有裸 QGroupBox 构造: {offenders}"
+
+    def test_all_tool_cards_are_cards(self, qapp):
+        """卡片化后，每个工具里的卡片 objectName 都是 card"""
+        from PySide6.QtWidgets import QGroupBox
+
+        from ui.journal_tool import JournalTool
+        tool = JournalTool()
+        try:
+            cards = tool.findChildren(QGroupBox)
+            assert len(cards) >= 4
+            for card in cards:
+                assert card.objectName() == "card"
+        finally:
+            tool.deleteLater()

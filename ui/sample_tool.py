@@ -13,7 +13,6 @@ from PySide6.QtWidgets import (
     QFileDialog,
     QFormLayout,
     QGridLayout,
-    QGroupBox,
     QHBoxLayout,
     QHeaderView,
     QLabel,
@@ -39,7 +38,7 @@ from core.sample_engine import (
     execute_sampling,
 )
 from core.sheet_selector import SheetSelector
-from core.theme import PRIMARY_BUTTON_STYLE, enable_table_copy
+from core.theme import PRIMARY_BUTTON_STYLE, enable_table_copy, make_card
 from core.utils import auto_map_columns, find_best_sheet, smart_header_row
 from ui._worker_base import WorkerThread
 
@@ -90,7 +89,7 @@ class SampleTool(QWidget):
         left_inner.setSpacing(12)
 
         # ── 1️⃣ 数据源 ──
-        file_group = QGroupBox("1️⃣ 数据源")
+        file_group = make_card("1️⃣ 数据源")
         file_layout = QVBoxLayout(file_group)
 
         # 模式切换
@@ -210,7 +209,7 @@ class SampleTool(QWidget):
         left_inner.addWidget(file_group)
 
         # ── 2️⃣ 科目过滤 ──
-        subj_group = QGroupBox("2️⃣ 科目过滤")
+        subj_group = make_card("2️⃣ 科目过滤")
         subj_layout = QVBoxLayout(subj_group)
 
         # 模式选择
@@ -251,7 +250,7 @@ class SampleTool(QWidget):
         left_inner.addWidget(subj_group)
 
         # ── 3️⃣ 抽样规则 ──
-        rule_group = QGroupBox("3️⃣ 抽样规则")
+        rule_group = make_card("3️⃣ 抽样规则")
         rule_layout = QVBoxLayout(rule_group)
 
         rule_mode_row = QHBoxLayout()

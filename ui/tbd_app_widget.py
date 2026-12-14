@@ -29,7 +29,6 @@ from PySide6.QtWidgets import (
     QCheckBox,
     QComboBox,
     QFileDialog,
-    QGroupBox,
     QHBoxLayout,
     QLabel,
     QLineEdit,
@@ -47,6 +46,7 @@ from core.tbd_splitter import split_by_company
 
 # ---- 核心模块 ----
 from core.tbd_tagger import TaggerError, tag_tbd
+from core.theme import make_card
 from core.version import APP_VERSION  # 版本号统一由 core.version 读取 core/VERSION
 
 APP_TITLE = "TBD 四费表打标工具"
@@ -107,7 +107,7 @@ class TBDMainWidget(QWidget):
 
 
         # ---- ① 基本信息 ----
-        info_box = QGroupBox("① 基本信息")
+        info_box = make_card("① 基本信息")
         info_layout = QHBoxLayout(info_box)
         info_layout.setContentsMargins(12, 10, 12, 10)
         info_layout.addWidget(QLabel("报表科目口径："))
@@ -121,7 +121,7 @@ class TBDMainWidget(QWidget):
         outer.addWidget(info_box)
 
         # ---- ② TBD 原始数据 ----
-        data_box = QGroupBox("② TBD 原始数据（xlsx/csv，支持选文件夹或逐个添加）")
+        data_box = make_card("② TBD 原始数据（xlsx/csv，支持选文件夹或逐个添加）")
         data_layout = QVBoxLayout(data_box)
         data_layout.setContentsMargins(12, 10, 12, 10)
 
@@ -150,7 +150,7 @@ class TBDMainWidget(QWidget):
         outer.addWidget(data_box)
 
         # ---- ③ 配比表上传 ----
-        ratio_box = QGroupBox("③ 配比表上传（可点击方框选择，也可直接将文件拖入方框）")
+        ratio_box = make_card("③ 配比表上传（可点击方框选择，也可直接将文件拖入方框）")
         ratio_layout = QVBoxLayout(ratio_box)
         ratio_layout.setContentsMargins(12, 10, 12, 10)
 
@@ -179,7 +179,7 @@ class TBDMainWidget(QWidget):
         outer.addWidget(ratio_box)
 
         # ---- ④ 输出选项 ----
-        opt_box = QGroupBox("④ 输出选项")
+        opt_box = make_card("④ 输出选项")
         opt_layout = QVBoxLayout(opt_box)
         opt_layout.setContentsMargins(12, 10, 12, 10)
         opt_layout.addWidget(self.split_check)

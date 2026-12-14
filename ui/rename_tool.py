@@ -11,7 +11,6 @@ from PySide6.QtWidgets import (
     QComboBox,
     QFileDialog,
     QGridLayout,
-    QGroupBox,
     QHBoxLayout,
     QHeaderView,
     QLabel,
@@ -28,7 +27,7 @@ from PySide6.QtWidgets import (
 
 from core.rename_engine import RenameEngine, RenamePreviewItem
 from core.sheet_selector import SheetSelector
-from core.theme import PRIMARY_BUTTON_STYLE, ThemeMode, get_state_colors, theme_manager
+from core.theme import PRIMARY_BUTTON_STYLE, ThemeMode, get_state_colors, make_card, theme_manager
 from ui._worker_base import WorkerThread
 
 
@@ -75,7 +74,7 @@ class RenameTool(QWidget):
         layout.setSpacing(12)
 
         # ── 顶部：文件夹选择 ──
-        folder_group = QGroupBox("选择文件夹")
+        folder_group = make_card("选择文件夹")
         folder_layout = QHBoxLayout(folder_group)
 
         self.edit_folder = QLineEdit()
@@ -172,7 +171,7 @@ class RenameTool(QWidget):
         layout.addWidget(self.tab_widget)
 
         # ── 底部：预览表格 + 执行按钮 ──
-        preview_group = QGroupBox("预览")
+        preview_group = make_card("预览")
         preview_layout = QVBoxLayout(preview_group)
 
         self.preview_table = QTableWidget()

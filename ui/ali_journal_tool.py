@@ -13,7 +13,6 @@ from PySide6.QtWidgets import (
     QComboBox,
     QFileDialog,
     QFormLayout,
-    QGroupBox,
     QHBoxLayout,
     QHeaderView,
     QLabel,
@@ -29,7 +28,7 @@ from PySide6.QtWidgets import (
 from core.journal_engine import ColumnMapping, JournalEngine
 from core.sheet_selector import SheetSelector
 from core.tbd_tagger import add_counterpart_account
-from core.theme import PRIMARY_BUTTON_STYLE, enable_table_copy
+from core.theme import PRIMARY_BUTTON_STYLE, enable_table_copy, make_card
 from core.utils import auto_map_columns, find_best_sheet, smart_header_row
 from ui._worker_base import WorkerThread
 
@@ -57,7 +56,7 @@ class AliCounterpartTool(QWidget):
         layout.setSpacing(12)
 
         # ── 文件加载 ──
-        file_group = QGroupBox("📄 上传序时帐")
+        file_group = make_card("上传序时帐")
         file_layout = QVBoxLayout(file_group)
 
         file_row = QHBoxLayout()
