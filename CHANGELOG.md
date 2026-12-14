@@ -54,6 +54,22 @@
 - `ruff check .`：All checks passed；`mypy main.py core ui`：Success
 - `installer.nsi` 编码复核：文件头仍为 UTF-8 BOM（`EF BB BF`）
 - 界面冒烟：主窗口标题与侧边栏品牌字均显示新名称
+- 打包验证：`dist/审计九部小工具-1.0.1-macOS-arm64.dmg`（137M）+ `.app.zip`（99M），
+  `Info.plist` 的 `CFBundleDisplayName` / `CFBundleName` 均为新名，
+  codesign 校验通过，部署目标干净（11.0/14.0）
+
+### 附：改名后的清理与迁移
+
+- **清理 `dist/` 旧名残留**（共释放约 2GB，从 2249MB 降到 236MB）：
+  删除 `XindongTool/`、`心动tool.app/`、`心动tool-1.0.0-*.dmg/.zip`、
+  `心动tool-1.0.1-macOS-arm64-fixed.zip`、`心动tool-1.0.1-macOS-arm64.app 2.zip`、
+  `心动tool-1.0.1-macOS-arm64.app 3.zip`、改名前生成的
+  `心动tool-1.0.1-macOS-arm64.dmg/.zip`，只保留两个新名产物。
+  （已逐个确认这些均为旧版，均不含本次新增的行数校验等逻辑。）
+- **错误日志目录**：实际排查发现旧目录 `~/Library/Logs/心动tool/` **并不存在**
+  （`error.log` 仅在程序崩溃时才生成，此前从未崩溃过，所以没有历史日志可迁移）。
+  已创建新目录 `~/Library/Logs/审计九部小工具/` 并实测写入成功（含堆栈），
+  验证后删除了测试日志，只留空目录。
 
 ---
 
