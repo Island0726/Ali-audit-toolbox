@@ -20,38 +20,75 @@ class ThemeMode(Enum):
     AUTO = "auto"
 
 
-# ── 主题定义 ──
+# 卡片视觉参数（规格 5.5 固定值，改动需同步设计文档）
+# CARD_SHADOW_BLUR / CARD_SHADOW_OFFSET 供后续卡片工厂（Task 2）用
+# QGraphicsDropShadowEffect 实现阴影——QSS 不支持 box-shadow，只能在 Python 层画。
+CARD_RADIUS = 10
+CARD_SPACING = 16
+CARD_SHADOW_BLUR = 14
+CARD_SHADOW_OFFSET = (0, 2)
+
+
+# ── 主题定义（石墨琥珀风格）──
+# 命名说明：Sidebar* 是左侧导航栏专用色；Card* 是内容卡片专用色；
+# Success*/Warn*/Danger* 是表格状态语义色（亮暗各一套，跟随主题变化）。
 
 LIGHT_PALETTE = {
-    "Window": "#ffffff",
-    "WindowText": "#000000",
+    # 基础框架
+    "Window": "#f6f6f7",          # 内容区底色（浅灰，让白色卡片浮起来）
+    "WindowText": "#18181b",
     "Base": "#ffffff",
-    "AlternateBase": "#f5f5f7",
-    "Text": "#000000",
-    "Button": "#f5f5f7",
-    "ButtonText": "#1d1d1f",
-    "Highlight": "#2d6a4f",
-    "HighlightedText": "#ffffff",
-    "ToolTipBase": "#fff8dc",
-    "ToolTipText": "#1d1d1f",
-    "PlaceholderText": "#999",
-    "Border": "#ddd",
+    "AlternateBase": "#fafafa",   # 表头底色
+    "Text": "#18181b",
+    "Button": "#ffffff",
+    "ButtonText": "#3f3f46",
+    "Highlight": "#f59e0b",        # 选中行底 / 焦点边框（琥珀主色）
+    "HighlightedText": "#1c1917",  # 琥珀底上的文字必须是近黑，否则看不清
+    "ToolTipBase": "#ffffff",
+    "ToolTipText": "#18181b",
+    "PlaceholderText": "#a1a1aa",
+    "Border": "#e4e4e7",
+    # 侧边栏（石墨黑，与内容区形成强烈对比）
+    "SidebarBg": "#18181b",
+    "SidebarText": "#8b8b93",
+    "SidebarHoverBg": "#232326",
+    "SidebarSelBg": "#2a2a2e",
+    "SidebarSelText": "#ffffff",
+    # 内容卡片
+    "Card": "#ffffff",
+    "CardBorder": "#eeeef0",
+    "SubtleText": "#a1a1aa",       # 次要说明文字
+    # 状态语义色（表格里的成功/警告/失败标记）
+    "SuccessBg": "#e7f6ed", "SuccessFg": "#137333",
+    "WarnBg": "#fef3c7", "WarnFg": "#92400e",
+    "DangerBg": "#fee2e2", "DangerFg": "#b42318",
 }
 
 DARK_PALETTE = {
-    "Window": "#1e1e1e",
-    "WindowText": "#e6e6e6",
-    "Base": "#2a2a2a",
-    "AlternateBase": "#333333",
-    "Text": "#e6e6e6",
-    "Button": "#3a3a3a",
-    "ButtonText": "#e6e6e6",
-    "Highlight": "#40916c",
-    "HighlightedText": "#ffffff",
-    "ToolTipBase": "#3a3a3a",
-    "ToolTipText": "#e6e6e6",
-    "PlaceholderText": "#888",
-    "Border": "#555",
+    "Window": "#0d0d0f",
+    "WindowText": "#ededee",
+    "Base": "#1a1a1d",
+    "AlternateBase": "#232326",
+    "Text": "#ededee",
+    "Button": "#212124",
+    "ButtonText": "#c4c4c9",
+    "Highlight": "#f59e0b",
+    "HighlightedText": "#1c1917",
+    "ToolTipBase": "#232326",
+    "ToolTipText": "#ededee",
+    "PlaceholderText": "#63636b",
+    "Border": "#2e2e33",
+    "SidebarBg": "#121214",
+    "SidebarText": "#7c7c85",
+    "SidebarHoverBg": "#232326",
+    "SidebarSelBg": "#2a2a2e",
+    "SidebarSelText": "#ffffff",
+    "Card": "#1a1a1d",
+    "CardBorder": "#2a2a2e",
+    "SubtleText": "#8b8b93",
+    "SuccessBg": "#12261a", "SuccessFg": "#4ade80",
+    "WarnBg": "#2e2209", "WarnFg": "#fbbf24",
+    "DangerBg": "#2c1517", "DangerFg": "#f87171",
 }
 
 
@@ -82,7 +119,7 @@ def apply_palette(palette_dict: dict[str, str]) -> None:
 
 
 def get_stylesheet(palette_dict: dict[str, str], combo_dark: bool = False) -> str:
-    """生成全局样式表，匹配当前主题"""
+    """生成全局样式表，匹配当前主题（石墨琥珀风格）"""
     fg = palette_dict["WindowText"]
     base = palette_dict["Base"]
     btn = palette_dict["Button"]
@@ -90,72 +127,205 @@ def get_stylesheet(palette_dict: dict[str, str], combo_dark: bool = False) -> st
     hl = palette_dict["Highlight"]
     hl_text = palette_dict["HighlightedText"]
     border = palette_dict["Border"]
+    card = palette_dict["Card"]
+    card_border = palette_dict["CardBorder"]
+    subtle = palette_dict["SubtleText"]
+    alt = palette_dict["AlternateBase"]
+    is_dark = palette_dict is DARK_PALETTE
+
+    # 卡片阴影只在亮色主题用；暗色主题下深底上阴影看不见，改用边框表达层次
+    if is_dark:
+        card_style = f"""
+        QGroupBox#card {{
+            background: {card};
+            border: 1px solid {card_border};
+            border-radius: {CARD_RADIUS}px;
+            margin-top: 0px;
+            padding: 26px 16px 16px 16px;
+        }}"""
+    else:
+        card_style = f"""
+        QGroupBox#card {{
+            background: {card};
+            border: none;
+            border-radius: {CARD_RADIUS}px;
+            margin-top: 0px;
+            padding: 26px 16px 16px 16px;
+        }}"""
 
     return f"""
+        QWidget#root {{
+            background: {palette_dict["Window"]};
+        }}
+        QLabel {{
+            color: {fg};
+            background: transparent;
+        }}
+
+        /* ── 卡片 ── */
+        {card_style}
+        QGroupBox#card::title {{
+            subcontrol-origin: padding;
+            subcontrol-position: top left;
+            left: 16px;
+            top: 8px;
+            padding: 0px;
+            color: {fg};
+            font-weight: 700;
+            font-size: 12pt;
+        }}
+
+        /* ── 顶部标题区 ── */
+        QWidget#header {{
+            background: {palette_dict["Window"]};
+            border-bottom: 1px solid {border};
+        }}
+        QLabel#header_title {{
+            color: {fg};
+            font-size: 15pt;
+            font-weight: 700;
+        }}
+        QLabel#header_desc {{
+            color: {subtle};
+            font-size: 9pt;
+        }}
+        QLabel#page_title {{
+            color: {fg};
+            font-size: 15pt;
+            font-weight: 700;
+        }}
+        QLabel#sidebar_brand {{
+            color: #ffffff;
+            font-size: 14pt;
+            font-weight: 700;
+        }}
+
+        /* ── 侧边栏（只作用于 #sidebar_list，卡片内的文件列表不受影响）── */
+        QListWidget#sidebar_list {{
+            background: {palette_dict["SidebarBg"]};
+            border: none;
+            outline: none;
+            padding: 4px 8px 8px 8px;
+        }}
+        QListWidget#sidebar_list::item {{
+            color: {palette_dict["SidebarText"]};
+            background: transparent;
+            padding: 9px 12px 9px 15px;
+            border-radius: 6px;
+            margin: 1px 0;
+            border: none;
+        }}
+        QListWidget#sidebar_list::item:hover:!selected {{
+            background: {palette_dict["SidebarHoverBg"]};
+            color: #c4c4c9;
+        }}
+        QListWidget#sidebar_list::item:selected {{
+            background: {palette_dict["SidebarSelBg"]};
+            color: {palette_dict["SidebarSelText"]};
+            font-weight: 600;
+            /* 左侧 3px 琥珀竖条：border 画在 item 内部，所以文字要多留 15px 左边距 */
+            border-left: 3px solid {hl};
+        }}
+
+        /* ── 卡片内的普通列表（保持浅色，与卡片融合）── */
         QListWidget {{
-            border: 1px solid {border};
             background: {base};
+            border: 1px solid {border};
+            border-radius: 6px;
             color: {fg};
         }}
         QListWidget::item {{
-            padding: 12px 16px;
-            border-radius: 0;
-        }}
-        QListWidget::item:selected {{
-            background-color: {hl};
-            color: {hl_text};
-        }}
-        QListWidget::item:hover:!selected {{
-            background-color: {palette_dict["AlternateBase"]};
-            color: {fg};
+            padding: 4px 6px;
         }}
 
+        /* ── 下拉框 ── */
         QComboBox {{
             color: {fg};
             background-color: {base};
             border: 1px solid {border};
-            border-radius: 4px;
-            padding: 4px 8px;
+            border-radius: 6px;
+            padding: 5px 10px;
+            min-height: 18px;
         }}
+        QComboBox:hover {{ border-color: {hl}; }}
         QComboBox QAbstractItemView {{
             color: {fg};
             background-color: {base};
+            border: 1px solid {border};
             selection-background-color: {hl};
             selection-color: {hl_text};
         }}
-        QComboBox::drop-down {{
-            border: none;
-        }}
+        QComboBox::drop-down {{ border: none; width: 20px; }}
 
+        /* ── 输入框 ── */
         QLineEdit, QTextEdit, QPlainTextEdit {{
             color: {fg};
             background-color: {base};
             border: 1px solid {border};
-            border-radius: 4px;
-            padding: 4px;
+            border-radius: 6px;
+            padding: 5px 8px;
             selection-background-color: {hl};
             selection-color: {hl_text};
         }}
+        QLineEdit:focus, QTextEdit:focus, QPlainTextEdit:focus {{
+            border: 1px solid {hl};
+        }}
 
+        /* ── 按钮 ── */
+        QPushButton {{
+            color: {btn_text};
+            background-color: {btn};
+            border: 1px solid {border};
+            border-radius: 6px;
+            padding: 6px 14px;
+            font-weight: 600;
+            min-height: 18px;
+        }}
+        QPushButton:hover {{ background-color: {alt}; }}
+        QPushButton:disabled {{ color: {subtle}; background-color: {alt}; }}
+
+        /* ── 主操作按钮：实心琥珀 + 近黑字（与警告色靠饱和度区分）── */
+        QPushButton#primary {{
+            background-color: {hl};
+            color: {hl_text};
+            border: 1px solid {hl};
+            border-radius: 6px;
+            padding: 6px 14px;
+            font-weight: 700;
+            min-height: 18px;
+        }}
+        QPushButton#primary:hover {{ background-color: #fbbf24; }}
+        QPushButton#primary:disabled {{
+            background-color: {alt};
+            color: {subtle};
+            border-color: {border};
+        }}
+
+        /* ── 表格（禁止写 item{{background}}，会盖掉 setBackground）── */
         QTableWidget, QTableView {{
             color: {fg};
             background-color: {base};
-            gridline-color: {border};
+            border: 1px solid {card_border};
+            border-radius: 6px;
+            gridline-color: {card_border};
+            alternate-background-color: {base};
             selection-background-color: {hl};
             selection-color: {hl_text};
         }}
-
         QHeaderView::section {{
-            background-color: {palette_dict["AlternateBase"]};
-            color: {fg};
-            padding: 6px;
-            border: 1px solid {border};
+            background-color: {alt};
+            color: {palette_dict["ButtonText"]};
+            padding: 7px;
+            border: none;
+            border-bottom: 1px solid {card_border};
+            font-weight: 600;
         }}
 
+        /* ── 分组框（非卡片场景，保留基础样式）── */
         QGroupBox {{
             color: {fg};
             border: 1px solid {border};
-            border-radius: 4px;
+            border-radius: 8px;
             margin-top: 12px;
             padding-top: 12px;
         }}
@@ -165,66 +335,45 @@ def get_stylesheet(palette_dict: dict[str, str], combo_dark: bool = False) -> st
             padding: 0 6px;
         }}
 
-        QPushButton {{
-            color: {btn_text};
-            background-color: {btn};
-            border: 1px solid {border};
-            border-radius: 4px;
-            padding: 6px 16px;
-        }}
-        QPushButton:hover {{
-            background-color: {hl};
-            color: {hl_text};
-        }}
-        QPushButton:pressed {{
-            background-color: {hl};
-            opacity: 0.8;
-        }}
+        QRadioButton, QCheckBox {{ color: {fg}; }}
 
-        QLabel {{
-            color: {fg};
-        }}
-
-        QRadioButton, QCheckBox {{
-            color: {fg};
-        }}
-
+        /* ── 页签 ── */
         QTabWidget::pane {{
             border: 1px solid {border};
+            border-radius: 8px;
             background: {base};
+            top: -1px;
         }}
         QTabBar::tab {{
-            background: {palette_dict["AlternateBase"]};
+            background: {alt};
             color: {fg};
             padding: 8px 16px;
-            border: 1px solid {border};
+            border: none;
+            border-top-left-radius: 6px;
+            border-top-right-radius: 6px;
         }}
         QTabBar::tab:selected {{
             background: {base};
-            border-bottom: 2px solid {hl};
+            color: {fg};
+            font-weight: 600;
         }}
 
         QProgressBar {{
             color: {fg};
-            background: {palette_dict["AlternateBase"]};
+            background-color: {alt};
             border: 1px solid {border};
-            border-radius: 4px;
+            border-radius: 6px;
             text-align: center;
         }}
-        QProgressBar::chunk {{
-            background: {hl};
-            border-radius: 3px;
-        }}
+        QProgressBar::chunk {{ background: {hl}; border-radius: 5px; }}
 
         QStatusBar {{
-            color: {fg};
-            background: {palette_dict["AlternateBase"]};
+            color: {palette_dict["ButtonText"]};
+            background-color: {alt};
             border-top: 1px solid {border};
         }}
-
-        QSplitter::handle {{
-            background: {border};
-        }}
+        QSplitter::handle {{ background: {border}; }}
+        QScrollArea {{ border: none; }}
     """
 
 

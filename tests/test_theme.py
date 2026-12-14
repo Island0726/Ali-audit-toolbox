@@ -36,8 +36,36 @@ class TestStylesheet:
             assert selector in ss, f"Missing stylesheet for {selector}"
 
     def test_stylesheet_dark_uses_dark_colors(self):
+        """暗色样式表必须包含暗色侧边栏底色与暗色卡片底色"""
         ss = get_stylesheet(DARK_PALETTE)
-        assert "#1e1e1e" in ss or "#2a2a2a" in ss
+        assert DARK_PALETTE["SidebarBg"] in ss
+        assert DARK_PALETTE["Card"] in ss
+
+    def test_stylesheet_dark_uses_new_dark_palette(self):
+        """新暗色色板必须包含侧边栏底色（推翻旧断言 #1e1e1e/#2a2a2a）"""
+        ss = get_stylesheet(DARK_PALETTE)
+        assert DARK_PALETTE["SidebarBg"] in ss
+
+    def test_stylesheet_never_sets_item_background(self):
+        """QSS 绝不能写 item{background}，否则会盖掉 setBackground 的状态标记"""
+        ss = get_stylesheet(LIGHT_PALETTE)
+        assert "QTableWidget::item {" not in ss.replace(" ", "")
+        assert "QTableWidget::item{" not in ss.replace(" ", "")
+
+    def test_palettes_have_new_design_tokens(self):
+        """新设计令牌必须齐备"""
+        for palette in (LIGHT_PALETTE, DARK_PALETTE):
+            for key in ["Card", "CardBorder", "SubtleText", "SuccessBg",
+                        "SuccessFg", "WarnBg", "WarnFg", "DangerBg", "DangerFg",
+                        "SidebarBg", "SidebarText", "SidebarSelBg",
+                        "SidebarSelText", "SidebarHoverBg"]:
+                assert key in palette, f"缺少设计令牌 {key}"
+                assert palette[key].startswith("#")
+
+    def test_light_and_dark_palettes_differ(self):
+        """两套主题的侧边栏底色必须不同"""
+        assert LIGHT_PALETTE["SidebarBg"] != DARK_PALETTE["SidebarBg"]
+        assert LIGHT_PALETTE["Card"] != DARK_PALETTE["Card"]
 
 
 class TestThemeManager:
