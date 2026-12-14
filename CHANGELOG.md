@@ -23,13 +23,30 @@
   已去掉——不是原先注释说的「polish 冲掉」。
 - 删除无消费者的死属性 `_theme_toolbar` 及其 `QToolBar` import（原注释说「删掉会连带改其他文件」，全仓 grep 无此引用）。
 - `_apply_sidebar_style()` 去掉未使用的 `mode` 参数（次要色由 `get_subtle_color()` 自己查当前主题）。
+- **修正侧边栏委托选中态的字宽计算**（I-4）：选中态的 QSS 画的是 `font-weight: 600` 的加粗字，
+  加粗后字更宽；原来用普通字重的 `horizontalAdvance` 算「工具名占多宽」，
+  算出来的名字右边界偏小，「（即将推出）」标注会画到名字上面（重叠）。
+  改为选中态改用加粗字体的度量（`QFont.Weight.DemiBold`，与 QSS 的 600 对齐）。
 - **测试重写**：原 `test_content_area_uses_root_background_rule` 断言「`#root` 规则生效」，
-  但归因实验证明这是假命题——删掉 `#root`/`#header` 规则、调色板设红，三种情况灰底占比完全一样（29.5%），
-  灰底不是这些规则画的。改为直接断言**视觉结果**（内容区浅灰底 + 卡片白底 + 视口无内联样式 + 外框无 WA_StyledBackground），
-  三个变异（加回视口内联 / 加回 WA_StyledBackground / 关掉 autoFill）全部变红。
+  但它的测法是**在整窗右下角采一个点**——那个点落在工具页的表格/斑马纹上，
+  根本碰不到中央控件的底色，所以把 objectName 改成 `not_root` 也不会变红（无鉴别力）。
+  改为：临时藏起中央控件的子控件，**直接量中央控件自己的底色**，
+  并加一条自检测试断言「root 与 not_root 两种采样结果必须不同」。
+  实测 `root` = `#f6f6f7`（确实是 `#root` 规则画的）、`not_root` = `#ff0000`（退回调色板）——
+  证明 `#root` 规则**是生效的**，之前的结论（死规则）来自采样点选错。
+  同时保留「视觉结果」测试（内容区浅灰底 + 卡片白底 + 视口无内联样式 +
+  外框无 `WA_StyledBackground`），四个变异全部变红。
+- **新增测试** `test_tool_registry_has_no_emoji`（I-1）：直接查 `_tools` 登记表的
+  `name`/`icon` 字段——原测试只查渲染出来的文字，而 `icon` 字段根本没被引用，藏了 emoji 测不出来。
+- **新增测试** `test_theme_callback_not_accumulated`（C-2 回归网）：
+  反复构造 + 销毁主窗口，断言主题回调列表不增长。
 
-**验证结果**：`pytest tests/ -q` **486 passed**（基线 482 + 新增 4）；离屏 485 passed + 1 个 Task 1 已知遗留；ruff / mypy 干净。
-变异验证 3/3 变红；回调泄漏复现脚本：创建 3 个 → 销毁 → 回调 0（修复前残留 3）。
+**验证结果**：`pytest tests/ -q` **488 passed**（基线 482 + 新增 6）；
+离屏 487 passed + 1 个 Task 1 已知遗留失败（`test_stylesheet_zebra_stripes_actually_visible`，
+在 `f7fc0fb` 上同样失败，与本次改动无关）；ruff / mypy 干净。
+变异验证 5/5 变红（not_root / 默认参数退订 / icon 塞 emoji / 视口内联 / WA_StyledBackground）；
+回调泄漏复现脚本：构造 3 个 → 销毁 → 回调 0（修复前残留 3）。
+视觉自查：TBD 页卡片内文件列表底色 `#ffffff`、内容区底色 `#f6f6f7`（暗色主题对应 `#1a1a1d` / `#0d0d0f`）。
 
 **备份路径**：`backups/task4-审查修复前/`（已 `ls` 确认存在）
 
