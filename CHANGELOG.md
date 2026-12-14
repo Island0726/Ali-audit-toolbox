@@ -5,6 +5,28 @@
 
 ---
 
+## 2026-12-14 界面改版 Task 3：修复表格文字色写死的硬伤
+
+**改动内容**：
+- **`core/theme.py`**：删掉 `populate_table()` 里写死单元格前景色的那一行
+  `item.setForeground(QColor(0, 0, 0) if not dark else QColor("#f0f0f0"))`，
+  以及因此不再需要的 `dark` 变量赋值。改坏前的问题：亮色主题下加载完数据后切到暗色主题，
+  表格里的字还是黑色，深色底上黑字完全看不见（审计人员会漏看数据）。
+  现在文字色由 QSS 的 `QTableWidget { color: ... }` 统一接管，主题切换自动跟随。
+- **`ui/link_tool.py`**：删掉外部链接表格里写死文字色的 `item.setForeground(get_text_color())`，
+  同步从 import 中去掉不再使用的 `get_text_color`（保留 `PRIMARY_BUTTON_STYLE`，Task 6 才改）。
+- **`ui/rename_tool.py`**：批量重命名预览表「冲突行」的语义红保留，但改用主题状态色
+  `get_state_colors()["danger"][1]`（亮色 #b42318 / 暗色 #f87171），不再写死纯红 (255,0,0)。
+- **`tests/test_theme_populate.py`**：新增 4 个测试——前景色不写死（2 个）、
+  QSS 不得含 item 背景规则（1 个）、像素级验证 setBackground 的琥珀底真实可见（1 个）。
+  三种改坏场景均实测变红（写死浅灰/黑色前景、QSS 加 item 背景规则）。
+
+**验证结果**：`pytest tests/ -q` 470 passed（基线 466 + 新增 4）；ruff / mypy 均无告警。
+
+**备份路径**：`backups/Task3-修表格前景色写死/20261214_194850/`
+
+---
+
 ## 2026-12-08 macOS 重新打包（共享 Python 环境 + 修复 macOS 14 兼容性）
 
 **改动内容**：
