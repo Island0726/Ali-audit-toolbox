@@ -28,7 +28,7 @@ from PySide6.QtWidgets import (
 
 from core.rename_engine import RenameEngine, RenamePreviewItem
 from core.sheet_selector import SheetSelector
-from core.theme import PRIMARY_BUTTON_STYLE
+from core.theme import PRIMARY_BUTTON_STYLE, get_state_colors
 from ui._worker_base import WorkerThread
 
 
@@ -441,10 +441,12 @@ class RenameTool(QWidget):
             self.preview_table.setItem(row, 2, QTableWidgetItem(item.new_name))
 
             if item.status == "conflict":
+                # 语义红：标出匹配失败项。颜色从主题状态色取（danger 字色），
+                # 不写死纯红，亮/暗主题下都有足够对比度。
                 for col in range(3):
                     cell = self.preview_table.item(row, col)
                     if cell:
-                        cell.setForeground(QColor(255, 0, 0))
+                        cell.setForeground(QColor(get_state_colors()["danger"][1]))
 
     def _count_statuses(self) -> dict[str, int]:
         counts = {"ok": 0, "unmatched": 0, "conflict": 0, "unchanged": 0}

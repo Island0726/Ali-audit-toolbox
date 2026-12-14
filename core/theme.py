@@ -727,7 +727,8 @@ def populate_table(table, df, max_rows: int = 50, amount_col: str = ""):
     table.setHorizontalHeaderLabels(cols)
     table.setRowCount(len(df_show))
 
-    dark = theme_manager.current_effective() == ThemeMode.DARK
+    # 前景色不写死：交给 QSS 的 QTableWidget { color: ... } 统一接管，
+    # 这样切换亮/暗主题时文字颜色自动跟随，不会出现黑底黑字。
     for r in range(len(df_show)):
         for c, col in enumerate(cols):
             val = df_show.iloc[r, c]
@@ -741,7 +742,6 @@ def populate_table(table, df, max_rows: int = 50, amount_col: str = ""):
             else:
                 text = str(val)
             item = QTableWidgetItem(text)
-            item.setForeground(QColor(0, 0, 0) if not dark else QColor("#f0f0f0"))
             item.setToolTip(text)
             table.setItem(r, c, item)
 
