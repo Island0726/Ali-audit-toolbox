@@ -585,16 +585,11 @@ class TestMainWindowLayout:
 class TestMainWindowContentArea:
     """内容区视觉：浅灰底 + 白色卡片浮起来（改版的核心视觉目标）
 
-    为什么不测「#root 规则是否生效」：
-    控制器做了归因实验——把 QSS 里的 QWidget#root 规则删掉、把 #header 规则删掉、
-    把调色板 Window 设成红色，三种情况下内容区灰底占比完全一样（都是 29.5%）。
-    说明灰底**不是** #root 规则画的，而是工具页自身底色透出来的。
-    #root 那条规则实际上是死规则，去测它「生效」是假命题。
-
-    所以这里直接断言**视觉结果**：内容区要有设计稿的浅灰底，
-    卡片/列表要是白色。这两点同时成立，才是「浅灰底 + 白卡片浮起来」。
-    这样写的好处是：不管灰底由哪条规则画，只要视觉对了就过；
-    而谁要是用内联样式把卡片白底打掉（Task 4 审查的 C-1 就是这么来的），立刻红。
+    这一组测试分两块：
+    1. 「视觉结果」：内容区有浅灰底、卡片内列表有白底——
+       这是改版真正要的效果，也是 C-1 的回归网；
+    2. 「#root 规则是否真的生效」：中央控件的底色必须由
+       QSS 的 `QWidget#root` 规则画出来，而不是调色板兜底。
     """
 
     def _dominant_colors(self, widget, step: int = 1, top: int = 3):
@@ -609,6 +604,75 @@ class TestMainWindowContentArea:
                 cnt[QColor(img.pixel(xx, yy)).name().lower()] += 1
         return [c for c, _ in cnt.most_common(top)]
 
+    def _central_widget_background(self, object_name: str = "root") -> str:
+        """量中央控件**自己**的底色（子控件藏起来后采样）
+
+        为什么不能直接采样整个窗口：
+        滚动区会用调色板 Window 色盖住中央控件的底色，
+        整窗采样根本看不到 #root 规则的效果（测了也白测）。
+        把中央控件的子控件临时藏起来，它自己的底色就露出来了。
+
+        测法必须满足三个条件，否则没有鉴别力：
+        1. 红色调色板要在 MainWindow **构造之后**再设——
+           因为 MainWindow.__init__ 末尾会 theme_manager.apply(AUTO)，
+           它会用标准色板把 app 的调色板整个冲掉，提前设的红色就没了；
+        2. 主题要显式锁成 LIGHT——
+           否则系统是暗色时 apply(AUTO) 会切到暗色，
+           采样像素变成 #0d0d0f，断言在别的机器上会挂；
+        3. 调色板颜色要与 #root 规则的颜色明显不同（红 vs 浅灰），
+           这样「规则画的」与「调色板兜底的」才能区分开。
+        """
+        from PySide6.QtGui import QColor, QPalette
+        from PySide6.QtWidgets import QApplication, QWidget
+
+        from core.theme import ThemeMode, get_stylesheet, theme_manager
+        from ui.main_window import MainWindow
+
+        app = QApplication.instance()
+        old_palette = app.palette()
+        old_stylesheet = app.styleSheet()
+        old_mode = theme_manager.current_mode()
+        try:
+            # 1. 先构造窗口（它内部会 apply(AUTO)，会冲掉调色板）
+            w = MainWindow()
+            w.resize(1000, 700)
+            if object_name != "root":
+                w.centralWidget().setObjectName(object_name)
+
+            # 2. 锁定亮色主题（保证断言值跨机器一致）
+            theme_manager.apply(ThemeMode.LIGHT)
+
+            # 3. 构造之后才设红色调色板 + 样式表
+            palette = QPalette()
+            palette.setColor(QPalette.Window, QColor("#ff0000"))
+            palette.setColor(QPalette.Base, QColor("#ff0000"))
+            app.setPalette(palette)
+            app.setStyleSheet(get_stylesheet(LIGHT_PALETTE))
+
+            w.show()
+            qapp_process = QApplication.processEvents
+            qapp_process()
+
+            # 4. 藏起中央控件的子控件，让它自己的底色露出来
+            central = w.centralWidget()
+            children = [c for c in central.children() if isinstance(c, QWidget)]
+            for child in children:
+                child.hide()
+            qapp_process()
+            try:
+                pixel = central.grab().toImage().pixelColor(500, 350).name().lower()
+            finally:
+                for child in children:
+                    child.show()
+                qapp_process()
+                w.close()
+                w.deleteLater()
+            return pixel
+        finally:
+            app.setPalette(old_palette)
+            app.setStyleSheet(old_stylesheet)
+            theme_manager.apply(old_mode)
+
     def test_central_widget_has_root_object_name(self, qapp):
         """中央控件保留 objectName="root"（与设计文档的命名约定一致）"""
         from ui.main_window import MainWindow
@@ -618,6 +682,36 @@ class TestMainWindowContentArea:
         finally:
             w.close()
             w.deleteLater()
+
+    def test_content_area_uses_root_background_rule(self, qapp):
+        """中央控件的底色必须来自 QSS 的 #root 规则，而不是调色板兜底
+
+        测法有鉴别力：把 objectName 改成 "not_root" 后，规则落空，
+        底色会退回调色板的红色 → 像素从 #f6f6f7 变成 #ff0000 → 测试变红。
+        """
+        pixel = self._central_widget_background("root")
+        expected = LIGHT_PALETTE["Window"].lower()
+        assert pixel == expected, (
+            f"中央控件底色是 {pixel}，不是 #root 规则规定的 {expected}"
+            "——#root 规则没生效"
+        )
+        # 反向确认：像素确实不是调色板的红色，否则说明没测到 #root 规则
+        assert pixel != "#ff0000", (
+            "中央控件底色等于调色板色，说明底色不是 #root 规则画的，测法无效"
+        )
+
+    def test_root_rule_measurement_is_discriminating(self, qapp):
+        """自检：上面那条测法必须真的能分辨「规则生效」与「规则落空」
+
+        如果把 objectName 换成 not_root 之后采样结果不变，
+        说明采样点没落在 #root 规则能影响的地方，那条测试就是假阳性。
+        """
+        with_root = self._central_widget_background("root")
+        without_root = self._central_widget_background("not_root")
+        assert with_root != without_root, (
+            f"采样点无法区分 #root 规则是否生效（两种情况都是 {with_root}），"
+            "测法没有鉴别力"
+        )
 
     def test_content_area_has_light_gray_background(self, qapp):
         """内容区（滚动区）必须出现设计稿的浅灰底色"""
