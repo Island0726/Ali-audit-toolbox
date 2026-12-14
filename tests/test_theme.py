@@ -483,6 +483,53 @@ class TestMainWindowLayout:
             w.close()
             w.deleteLater()
 
+    def test_tool_registry_has_no_emoji(self, qapp):
+        """工具登记表里的 name / icon 字段都不能含 emoji
+
+        为什么要单独测这一条：
+        上一条测试只检查「渲染到侧边栏里的文字」，
+        而实现里创建列表项用的是 `QListWidgetItem(tool["name"])`，
+        icon 字段根本没被引用——只测渲染结果，icon 里藏了 emoji 也测不出来。
+        登记表的 icon 是「将来可能真会拿来画图标」的字段，
+        所以这里直接查登记表本身。
+        """
+        from ui.main_window import MainWindow
+        w = MainWindow()
+        try:
+            for tool in w._tools:
+                for field in ("name", "icon"):
+                    value = tool.get(field, "")
+                    assert not any(ord(ch) > 0x1F000 for ch in value), \
+                        f"工具 {tool['name']} 的 {field} 字段仍含 emoji: {value!r}"
+        finally:
+            w.close()
+            w.deleteLater()
+
+    def test_theme_callback_not_accumulated(self, qapp):
+        """反复创建 + 销毁主窗口，主题回调列表不应增长（防内存泄漏）
+
+        MainWindow 在 __init__ 里订阅了主题变化回调，销毁时必须退订。
+        退订写法有个坑：如果把绑定方法先存成局部变量再传给 lambda 默认参数，
+        PySide6 的绑定方法在宿主析构后 __eq__ 比较会失效，
+        theme_manager.off_change 里的「in list」判定为 False，退订就失败了，
+        每次开关窗口都会往回调列表里追加一个死回调。
+        """
+        from PySide6.QtCore import QTimer
+
+        from core.theme import theme_manager
+        from ui.main_window import MainWindow
+
+        before = len(theme_manager._on_change_callbacks)
+        for _ in range(3):
+            w = MainWindow()
+            w.deleteLater()
+        # deleteLater() 只是预约删除，要等事件循环跑起来才会真正析构，
+        # destroyed 信号（退订）才会触发
+        QTimer.singleShot(50, qapp.quit)
+        qapp.exec()
+        after = len(theme_manager._on_change_callbacks)
+        assert after <= before, f"主题回调累积了：{before} → {after}"
+
     def test_sidebar_object_name(self, qapp):
         """侧边栏列表必须有 objectName，QSS 靠它精确限定样式
 
@@ -535,24 +582,35 @@ class TestMainWindowLayout:
             w.deleteLater()
 
 
-class TestMainWindowRootBackground:
-    """内容区底色必须真的由 QSS 的 #root 规则画出来
+class TestMainWindowContentArea:
+    """内容区视觉：浅灰底 + 白色卡片浮起来（改版的核心视觉目标）
 
-    审查员点名要确认这一点：Task 1 的样式表里写了
-    `QWidget#root { background: {Window}; }`，
-    要是中央控件没设 objectName="root"，这条规则就落空，
-    底色会退回 Qt 默认的 #efefef，而不是设计稿的 #f6f6f7。
+    为什么不测「#root 规则是否生效」：
+    控制器做了归因实验——把 QSS 里的 QWidget#root 规则删掉、把 #header 规则删掉、
+    把调色板 Window 设成红色，三种情况下内容区灰底占比完全一样（都是 29.5%）。
+    说明灰底**不是** #root 规则画的，而是工具页自身底色透出来的。
+    #root 那条规则实际上是死规则，去测它「生效」是假命题。
 
-    测法必须有鉴别力：如果只断言「像素 == #f6f6f7」，
-    那把调色板也设成 #f6f6f7 时一样会过（分不清是规则画的还是调色板画的）。
-    所以这里故意把**调色板** Window 设成红色，样式表仍用标准色板：
-      像素是 #f6f6f7 → 是 #root 规则画的（规则生效）
-      像素是 #ff0000 → 规则落空，退回调色板
-    两种情况像素不同，验证方法才有鉴别力。
+    所以这里直接断言**视觉结果**：内容区要有设计稿的浅灰底，
+    卡片/列表要是白色。这两点同时成立，才是「浅灰底 + 白卡片浮起来」。
+    这样写的好处是：不管灰底由哪条规则画，只要视觉对了就过；
+    而谁要是用内联样式把卡片白底打掉（Task 4 审查的 C-1 就是这么来的），立刻红。
     """
 
+    def _dominant_colors(self, widget, step: int = 1, top: int = 3):
+        """统计控件渲染图里出现最多的几种颜色（像素级，不靠猜）"""
+        from collections import Counter
+
+        from PySide6.QtGui import QColor
+        img = widget.grab().toImage()
+        cnt = Counter()
+        for yy in range(0, img.height(), step):
+            for xx in range(0, img.width(), step):
+                cnt[QColor(img.pixel(xx, yy)).name().lower()] += 1
+        return [c for c, _ in cnt.most_common(top)]
+
     def test_central_widget_has_root_object_name(self, qapp):
-        """中央控件必须设 objectName="root"，否则 QSS 的 #root 规则落空"""
+        """中央控件保留 objectName="root"（与设计文档的命名约定一致）"""
         from ui.main_window import MainWindow
         w = MainWindow()
         try:
@@ -561,49 +619,92 @@ class TestMainWindowRootBackground:
             w.close()
             w.deleteLater()
 
-    def test_content_area_uses_root_background_rule(self, qapp):
-        """内容区渲染出的底色必须来自 #root 规则，而不是调色板兜底"""
-        from PySide6.QtGui import QColor, QPalette
-        from PySide6.QtWidgets import QApplication
-
-        from core.theme import get_stylesheet
+    def test_content_area_has_light_gray_background(self, qapp):
+        """内容区（滚动区）必须出现设计稿的浅灰底色"""
+        from core.theme import ThemeMode, theme_manager
         from ui.main_window import MainWindow
-
-        app = QApplication.instance()
-        old_palette = app.palette()
-        old_stylesheet = app.styleSheet()
+        old_mode = theme_manager.current_mode()
         try:
-            # 调色板 Window 设成红色（与样式表里的 #f6f6f7 明显不同）
-            palette = QPalette()
-            palette.setColor(QPalette.Window, QColor("#ff0000"))
-            palette.setColor(QPalette.Base, QColor("#ff0000"))
-            app.setPalette(palette)
-            app.setStyleSheet(get_stylesheet(LIGHT_PALETTE))
-
+            theme_manager.apply(ThemeMode.LIGHT)
             w = MainWindow()
             w.resize(1000, 700)
             w.show()
             qapp.processEvents()
             try:
-                dpr = w.devicePixelRatioF()
-                image = w.grab().toImage()
-                # 取内容区右下角的空白处（那里没有卡片，也没有表格）
-                pixel = image.pixelColor(int(950 * dpr), int(650 * dpr)).name()
+                from PySide6.QtWidgets import QScrollArea
+                scroll = w.findChild(QScrollArea)
+                colors = self._dominant_colors(scroll, step=2, top=5)
             finally:
                 w.close()
                 w.deleteLater()
-
-            assert pixel.lower() == LIGHT_PALETTE["Window"].lower(), (
-                f"内容区底色是 {pixel}，不是 #root 规则规定的 "
-                f"{LIGHT_PALETTE['Window']}——#root 规则没生效"
-            )
-            # 反向确认：像素确实不是调色板的红色，否则说明没测到 #root 规则
-            assert pixel.lower() != "#ff0000", (
-                "内容区底色等于调色板色，说明底色不是 #root 规则画的，测法无效"
+            assert LIGHT_PALETTE["Window"].lower() in colors, (
+                f"内容区没出现浅灰底 {LIGHT_PALETTE['Window']}，实际主色: {colors}"
             )
         finally:
-            app.setPalette(old_palette)
-            app.setStyleSheet(old_stylesheet)
+            theme_manager.apply(old_mode)
+
+    def test_cards_keep_white_background(self, qapp):
+        """卡片内的列表/表格必须保持白底——不能被任何内联样式级联打掉
+
+        这是 Task 4 审查 C-1 的回归网：当时 ui/main_window.py 给滚动区视口
+        设了内联 `background: transparent`，Qt 的内联样式会级联到全部后代，
+        把卡片里的文件列表白底打成了透明（内容区与卡片同色，卡片浮不起来）。
+        """
+        from PySide6.QtWidgets import QListWidget
+
+        from core.theme import ThemeMode, theme_manager
+        from ui.main_window import MainWindow
+        old_mode = theme_manager.current_mode()
+        try:
+            theme_manager.apply(ThemeMode.LIGHT)
+            w = MainWindow()
+            w.resize(1000, 700)
+            w.show()
+            # 切到「阿里TBD打标」页，它卡片里有文件列表
+            tbd_idx = next(i for i, t in enumerate(w._tools) if "TBD打标" in t["name"])
+            w.sidebar_list.setCurrentRow(tbd_idx)
+            qapp.processEvents()
+            try:
+                inner_lists = [lw for lw in w.stack.findChildren(QListWidget)
+                               if lw.objectName() != "sidebar_list"]
+                assert inner_lists, "TBD 页应至少有一个卡片内文件列表"
+                colors = self._dominant_colors(inner_lists[0], step=1, top=3)
+                # 视口不能带任何内联样式（那就是 C-1 的根源）
+                from PySide6.QtWidgets import QScrollArea
+                scroll = w.findChild(QScrollArea)
+                vp_stylesheet = scroll.viewport().styleSheet()
+            finally:
+                w.close()
+                w.deleteLater()
+            assert vp_stylesheet == "", (
+                f"滚动区视口带了内联样式 '{vp_stylesheet}'，会级联打掉卡片白底"
+            )
+            assert "#ffffff" in colors, (
+                f"卡片内列表不是白底，实际主色: {colors}"
+            )
+        finally:
+            theme_manager.apply(old_mode)
+
+    def test_sidebar_frame_has_no_stylesheet_and_no_wa_styled(self, qapp):
+        """侧边栏外框不能用内联样式、也不能设 WA_StyledBackground
+
+        两者都会让 Qt 走样式表绘制路径，把手动设的调色板盖掉
+        （Task 4 审查 I-5：之前用 paintEvent 自绘绕开了这个问题，但代价是
+        完全跳过 QSS 绘制，以后想加边框都加不上）。现在改用调色板，所以要守住这两点。
+        """
+        from PySide6.QtCore import Qt
+
+        from ui.main_window import MainWindow
+        w = MainWindow()
+        try:
+            frame = w._sidebar_frame
+            assert frame.styleSheet() == "", "侧边栏外框带了内联样式"
+            assert not frame.testAttribute(Qt.WA_StyledBackground), \
+                "侧边栏外框设了 WA_StyledBackground，会让调色板底色失效"
+            assert frame.autoFillBackground(), "侧边栏外框应开 autoFillBackground 让调色板生效"
+        finally:
+            w.close()
+            w.deleteLater()
 
 
 class TestMainWindowSidebarStyle:

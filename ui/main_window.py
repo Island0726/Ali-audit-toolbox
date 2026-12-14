@@ -12,7 +12,9 @@ from PySide6.QtGui import (
     QDragMoveEvent,
     QDropEvent,
     QFont,
+    QFontMetrics,
     QPainter,
+    QPalette,
 )
 from PySide6.QtWidgets import (
     QApplication,
@@ -30,7 +32,6 @@ from PySide6.QtWidgets import (
     QStyle,
     QStyledItemDelegate,
     QStyleOptionViewItem,
-    QToolBar,
     QVBoxLayout,
     QWidget,
 )
@@ -71,28 +72,27 @@ class _ToolDef(TypedDict):
 class _SidebarFrame(QFrame):
     """侧边栏外框（含顶部「心动tool」品牌字）
 
-    底色为什么自己画、而不是用调色板或 QSS：
-    - 用 QSS 写内联样式：会盖掉全局样式表里 #sidebar_list 的规则，不行；
-    - 用调色板 setPalette()：窗口 show() 时 Qt 会重新 polish 控件，
-      把手动设的调色板冲掉（实测 show 之后又变回浅灰），不行；
-    - 自己 paintEvent 画：不受 polish 影响，亮暗主题下都稳。
+    底色用调色板 setPalette() + setAutoFillBackground(True)，不用 QSS 也不用自绘：
+    - QSS 内联样式会级联到后代，把全局样式表里 #sidebar_list 的规则盖掉；
+    - 自绘 paintEvent 会完全跳过 QSS 绘制路径，以后想加边框/圆角都加不上。
+
+    一个关键细节：**不能**给这个 QFrame 设 WA_StyledBackground。
+    那个属性会让 Qt 走样式表绘制路径，把手动设的调色板盖掉——
+    之前实测「show 之后调色板被冲掉」就是这个原因，不是 polish 的问题。
     """
 
     def __init__(self, parent: QWidget | None = None):
         super().__init__(parent)
         self.setObjectName("sidebar")
-        self.setAttribute(Qt.WA_StyledBackground, True)
-        self._bg_color = QColor(LIGHT_PALETTE["SidebarBg"])
+        self.setAutoFillBackground(True)
+        self.set_background_color(QColor(LIGHT_PALETTE["SidebarBg"]))
 
     def set_background_color(self, color: QColor) -> None:
         """设置底色（切主题时调用）"""
-        self._bg_color = color
+        pal = self.palette()
+        pal.setColor(QPalette.ColorRole.Window, color)
+        self.setPalette(pal)
         self.update()
-
-    def paintEvent(self, event) -> None:  # noqa: N802 (Qt 命名规范)
-        """把整块外框刷成石墨黑（品牌字所在的那一行也归它管）"""
-        painter = QPainter(self)
-        painter.fillRect(self.rect(), self._bg_color)
 
 
 class _SidebarItemDelegate(QStyledItemDelegate):
@@ -147,22 +147,32 @@ class _SidebarItemDelegate(QStyledItemDelegate):
 
         painter.save()
         painter.setFont(opt.font)
+
+        # 「工具名占多宽」决定了标注从哪儿开始画，这里必须跟 QSS 实际
+        # 画名字时用的字体一致：
+        # - 选中态的 QSS 写的是 font-weight: 600（加粗），加粗后字更宽；
+        # - 若拿普通字重的度量去算，算出来的名字右边界偏小，
+        #   标注就会画到名字上面（两者重叠）。
+        # 所以选中态改用加粗字体的度量（600 与 QSS 的 font-weight: 600 对齐）。
+        if selected:
+            bold_font = QFont(opt.font)
+            bold_font.setWeight(QFont.Weight.DemiBold)
+            name_fm = QFontMetrics(bold_font)
+        else:
+            name_fm = painter.fontMetrics()
+
+        name_width = name_fm.horizontalAdvance(text)
+        name_rect = QRect(text_rect.left(), text_rect.top(),
+                          name_width, text_rect.height())
+
         if not selected:
             painter.setPen(brush.color())
-            # 工具名占多宽就用多宽，剩下的留给「即将推出」小字
-            name_width = painter.fontMetrics().horizontalAdvance(text)
-            name_rect = QRect(text_rect.left(), text_rect.top(),
-                              name_width, text_rect.height())
             painter.drawText(
                 name_rect,
                 int(Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter),
                 text,
             )
-        else:
-            # 选中态的名字是 QSS 画的，用同一套字宽估算它画到哪里
-            name_width = painter.fontMetrics().horizontalAdvance(text)
-            name_rect = QRect(text_rect.left(), text_rect.top(),
-                              name_width, text_rect.height())
+        # 选中态的名字已经由 QSS 画过了，这里只用 name_rect 定位标注
 
         # 右边补一句小字标注，说明这个工具还没上线
         small_font = QFont(opt.font)
@@ -219,22 +229,21 @@ class MainWindow(QMainWindow):
 
         # 主题：切换控件在 _build_header() 里创建（原来挂在顶部工具栏上，
         # 现在搬进标题区，顶部那片空白就是这么腾出来的）
-        # _theme_toolbar 保留为 None 占位：旧代码里有引用它的地方，
-        # 删掉会连带改其他文件；它现在永远是 None。
-        self._theme_toolbar: QToolBar | None = None
+        # 主题切换下拉框（在 _build_header 里创建）
         self._theme_combo: QComboBox | None = None
 
         self._setup_ui()
 
         # 订阅主题变化：切主题时要把侧边栏的颜色重新刷一遍。
-        # 用 destroyed 信号自动退订——MainWindow 一般不会重复创建，
-        # 但保持与工具页一致的写法，避免以后改造成「多窗口」时漏掉退订。
-        self._theme_changed_cb = self._on_theme_changed
-        theme_manager.on_change(self._theme_changed_cb)
-        # 回调先取出来再连信号：destroyed 触发时对象已部分销毁，
-        # 那时再访问 self 上的属性可能出错
+        # 用 destroyed 信号自动退订，避免回调列表里累积死对象。
+        #
+        # 写法要点：lambda 里**不要**把 self._on_theme_changed 先存成局部变量再捕获，
+        # 而是调用时才去 self 上取。原因是 PySide6 的绑定方法在宿主 C++ 对象
+        # 析构后 __eq__ 比较会失效，提前捕获的话 off_change 里的「in list」
+        # 判定为 False，退订就失败了（rename_tool.py 用的也是调用时取的写法）。
+        theme_manager.on_change(self._on_theme_changed)
         self.destroyed.connect(
-            lambda cb=self._theme_changed_cb: theme_manager.off_change(cb)
+            lambda: theme_manager.off_change(self._on_theme_changed)
         )
 
         theme_manager.apply(ThemeMode.AUTO)
@@ -319,11 +328,10 @@ class MainWindow(QMainWindow):
         scroll.setWidgetResizable(True)
         scroll.setWidget(self.stack)
         scroll.setFrameShape(QFrame.NoFrame)
-        # 让滚动区的视口别再刷自己的白色底：视口默认刷 Base 白底，
-        # 会把 #root 的浅灰底色挡住，内容区看上去还是一片白，
-        # 白色卡片就「陷」在白底里、浮不起来。
-        # 只影响视口本身，卡片里的文件列表底色仍由 QSS 的 QListWidget 规则决定。
-        scroll.viewport().setStyleSheet("background: transparent;")
+        # 注意：这里不要再给视口设 setStyleSheet("background: transparent")。
+        # Qt 的内联样式会级联到视口下的**全部后代**，会把卡片、文件列表、
+        # 表格的白底规则全部覆盖掉，让它们变成透明（内容区与卡片同色，
+        # 卡片浮不起来）。实测不设这行，#root 的浅灰底依然能正常透出来。
 
         layout.addWidget(scroll, 1)
         outer.addLayout(layout)
@@ -380,19 +388,22 @@ class MainWindow(QMainWindow):
         assert combo is not None
         mode = combo.currentData()
         theme_manager.apply(mode)
-        self._apply_sidebar_style(theme_manager.current_effective())
+        self._apply_sidebar_style()
 
     def _on_theme_changed(self, mode: ThemeMode) -> None:
         """主题变了：把侧边栏相关的颜色重新刷一遍"""
-        self._apply_sidebar_style(mode)
+        self._apply_sidebar_style()
         self._apply_sidebar_frame_color(mode)
 
-    def _apply_sidebar_style(self, mode: ThemeMode) -> None:
+    def _apply_sidebar_style(self) -> None:
         """侧边栏样式现在完全由全局样式表（core/theme.py）控制。
 
         这里只做一件事：给未推出的工具重新上一次次要色——
         因为侧边栏项的文字色是在创建列表项时设置的，
         而次要色随主题变化，切换主题时需要重新设置。
+
+        这里不需要「主题模式」参数：次要色由 get_subtle_color() 自己去查当前主题，
+        传一个用不上的参数会让人误以为颜色是按传入模式取的。
         """
         subtle = QBrush(get_subtle_color())
         for i, tool in enumerate(self._tools):
