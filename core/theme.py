@@ -131,7 +131,11 @@ def get_stylesheet(palette_dict: dict[str, str], combo_dark: bool = False) -> st
     card_border = palette_dict["CardBorder"]
     subtle = palette_dict["SubtleText"]
     alt = palette_dict["AlternateBase"]
-    is_dark = palette_dict is DARK_PALETTE
+    # 暗色主题的判断用「值」而不是「对象身份」：
+    # 传进来的如果只是 DARK_PALETTE 的副本（dict(DARK_PALETTE)），
+    # 身份判断会失效，暗色卡片会错误地退回亮色样式（无边框）。
+    # 因此比较 Window 底色值（忽略大小写，容忍 #0D0D0F 这类写法）。
+    is_dark = palette_dict.get("Window", "").lower() == DARK_PALETTE["Window"].lower()
 
     # 卡片阴影只在亮色主题用；暗色主题下深底上阴影看不见，改用边框表达层次
     if is_dark:
@@ -308,7 +312,9 @@ def get_stylesheet(palette_dict: dict[str, str], combo_dark: bool = False) -> st
             border: 1px solid {card_border};
             border-radius: 6px;
             gridline-color: {card_border};
-            alternate-background-color: {base};
+            /* 斑马纹：必须用 alternate-background-color，且取值要区别于普通行底色，
+               否则两行同色等于没有斑马纹。alt = AlternateBase（亮色 #fafafa / 暗色 #232326）*/
+            alternate-background-color: {alt};
             selection-background-color: {hl};
             selection-color: {hl_text};
         }}
