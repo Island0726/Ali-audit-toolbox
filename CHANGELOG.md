@@ -5,6 +5,67 @@
 
 ---
 
+## 2026-12-14 界面改版 Task 4：主窗口改造（深色侧边栏 + 顶部标题区）
+
+**改动内容**：这是界面改版里用户第一眼能看到的部分。原来顶部有一条大片空白
+（工具栏只有右边一个主题下拉框），侧边栏是浅色的、内容区纯白，两块像两个产品拼在一起。
+本轮把主窗口改成「石墨黑侧边栏 + 顶部标题区」：
+
+- **`ui/main_window.py`**
+  - `_ToolDef` 增加 `desc` 字段，10 条工具说明文案写在 `_tools` 列表里——
+    这样**不用改任何工具界面文件**，保持「各工具只改一处」的原则。
+  - 侧边栏：去掉 10 个 emoji 改纯文字；宽度 200 → 190；顶部加「心动tool」品牌字；
+    「多表汇总合并」未推出，用次要色 + 「（即将推出）」小字标注。
+  - 顶部新增标题区：左边是工具名（15pt 粗体）+ 一句话说明（9pt 次要色），
+    右边是主题切换下拉框；原来的空 `QToolBar` 整个删掉（顶部那片空白就是这么来的）。
+  - 切工具时标题区同步更新（`_on_tool_changed` 里加两行）。
+  - `_apply_sidebar_style()` 改写：侧边栏底色不再用 `setStyleSheet()` 写死
+    （那会盖掉 Task 1 写的 QSS 规则），现在只负责给未推出的工具重新上一次次要色
+    （次要色随主题变化，切主题时要重刷；用空 QBrush 表示「交给 QSS 决定颜色」）。
+  - 主题订阅加了 `destroyed` 自动退订，与工具页的写法保持一致。
+- **`tests/test_theme.py`**：新增 `TestMainWindowLayout`、`TestMainWindowRootBackground`、
+  `TestMainWindowSidebarStyle` 三个类共 10 条测试。
+
+**三个实现上的坑（都是实测踩出来的，记下来免得以后重踩）**：
+
+1. **QSS 的 `::item{color}` 优先级高于 `item.setForeground()`**。
+   全局样式表里 `QListWidget#sidebar_list::item { color: ... }` 这条规则，
+   会把逐项设的前景色盖掉——实测设了次要色的项照样渲染成侧边栏文字色，
+   两项颜色完全一样（详见 `AI产出文件/scripts/probe_real_qss_foreground.py`）。
+   所以「未推出的工具用次要色」**光靠 setForeground 是看不出来的**，
+   本轮为此加了一个自定义委托 `_SidebarItemDelegate`：背景、选中底色、琥珀竖条
+   仍然交给 QSS 画，文字自己用次要色画（位置按 QSS 的 padding 与焦点边距算，
+   保证与普通项的文字起点完全对齐，实测都是 x=20.5）。
+
+2. **中央控件必须设 `objectName="root"`**，Task 1 样式表里的
+   `QWidget#root { background: {Window}; }` 才落空。这是审查员点名要确认的一条。
+   但光设 objectName 还不够：滚动区的视口默认会刷自己的白色底，
+   把 root 的浅灰底色挡住，内容区看上去还是一片白、白色卡片浮不起来。
+   所以视口要设成透明（`scroll.viewport().setStyleSheet("background: transparent;")`），
+   内容区底色才真的由 #root 规则画出来。
+
+3. **侧边栏外框的底色不能用调色板设**。全局样式表只写了 `#sidebar_list` 的底色，
+   品牌字所在的 `QFrame#sidebar` 没有规则，若不管它会继承应用底色（亮色是浅灰），
+   而品牌字是白字——白字压浅灰等于看不见。试过用 `setPalette()` 设石墨黑，
+   但窗口 `show()` 时 Qt 会重新 polish 控件把手动的调色板冲掉（实测又变回浅灰）。
+   最后改成自己 `paintEvent` 画底色，不受 polish 影响，亮暗主题都稳。
+
+**测试有效性验证**（临时改坏 → 变红 → 还原，7 个用例全部实测通过，
+脚本见 `AI产出文件/scripts/verify_test_effectiveness.sh`）：
+侧边栏加回 emoji → 变红；删掉某条工具的 desc → 变红；删掉标题更新代码 → 变红；
+中央控件不设 root → 变红；给工作区写死内联白底 → 变红；
+主题下拉框搬回工具栏 → 变红；侧边栏列表写内联底色 → 变红。
+
+**验证结果**：`pytest tests/ -q` 482 passed（472 基线 + 新增 10）；
+ruff 无告警；mypy 无告警（35 个文件）。
+视觉自查脚本 `AI产出文件/scripts/verify_main_window_look.py` 全绿：
+亮色内容区 #f6f6f7 / 侧边栏 #18181b / 未推出项文字 #71717a，
+暗色内容区 #0d0d0f / 侧边栏 #121214。
+
+**备份路径**：`backups/task4-主窗口侧边栏与标题区前/`
+
+---
+
 ## 2026-12-14 界面改版 Task 3：主题回调退订修复（内存泄漏）
 
 **改动内容**：上一轮给 RenameTool 加了主题订阅（`theme_manager.on_change`），
