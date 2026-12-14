@@ -457,3 +457,210 @@ class TestStateColors:
         theme_manager.apply(ThemeMode.DARK)
         dark = get_state_colors()
         assert light["warn"] != dark["warn"]
+
+
+class TestMainWindowLayout:
+    """主窗口布局测试：深色侧边栏 + 顶部标题区
+
+    这一组测试守的是 Task 4 的改造点：
+    - 侧边栏改纯文字（去掉 emoji）；
+    - 侧边栏列表必须带 objectName="sidebar_list"（QSS 靠它精确限定样式）；
+    - 每个工具都要有一句说明（标题区要显示）；
+    - 标题区要有标题与说明两个标签；
+    - 切换工具时标题区要同步更新。
+    """
+
+    def test_sidebar_has_no_emoji(self, qapp):
+        """侧边栏改为纯文字，不再有 emoji 图标"""
+        from ui.main_window import MainWindow
+        w = MainWindow()
+        try:
+            for i in range(w.sidebar_list.count()):
+                text = w.sidebar_list.item(i).text()
+                assert not any(ord(ch) > 0x1F000 for ch in text), \
+                    f"侧边栏第 {i} 项仍含 emoji: {text}"
+        finally:
+            w.close()
+            w.deleteLater()
+
+    def test_sidebar_object_name(self, qapp):
+        """侧边栏列表必须有 objectName，QSS 靠它精确限定样式
+
+        少了它，全局样式表里 `QListWidget#sidebar_list` 那几条规则就落空，
+        侧边栏会被当成普通列表（白底），卡片里的文件列表也会被误伤。
+        """
+        from ui.main_window import MainWindow
+        w = MainWindow()
+        try:
+            assert w.sidebar_list.objectName() == "sidebar_list"
+        finally:
+            w.close()
+            w.deleteLater()
+
+    def test_all_tools_have_description(self, qapp):
+        """每个工具都必须有一句说明文字（标题区要显示）"""
+        from ui.main_window import MainWindow
+        w = MainWindow()
+        try:
+            for tool in w._tools:
+                assert tool.get("desc"), f"工具 {tool['name']} 缺少说明文字"
+                assert len(tool["desc"]) <= 30, f"工具 {tool['name']} 说明过长"
+        finally:
+            w.close()
+            w.deleteLater()
+
+    def test_header_widgets_exist(self, qapp):
+        """顶部标题区应有标题与说明两个标签"""
+        from ui.main_window import MainWindow
+        w = MainWindow()
+        try:
+            assert w.header_title is not None
+            assert w.header_desc is not None
+        finally:
+            w.close()
+            w.deleteLater()
+
+    def test_header_updates_on_tool_switch(self, qapp):
+        """切换工具时标题区应同步更新"""
+        from ui.main_window import MainWindow
+        w = MainWindow()
+        try:
+            w.sidebar_list.setCurrentRow(0)
+            assert w.header_title.text() == w._tools[0]["name"]
+            w.sidebar_list.setCurrentRow(1)
+            assert w.header_title.text() == w._tools[1]["name"]
+            assert w.header_desc.text() == w._tools[1]["desc"]
+        finally:
+            w.close()
+            w.deleteLater()
+
+
+class TestMainWindowRootBackground:
+    """内容区底色必须真的由 QSS 的 #root 规则画出来
+
+    审查员点名要确认这一点：Task 1 的样式表里写了
+    `QWidget#root { background: {Window}; }`，
+    要是中央控件没设 objectName="root"，这条规则就落空，
+    底色会退回 Qt 默认的 #efefef，而不是设计稿的 #f6f6f7。
+
+    测法必须有鉴别力：如果只断言「像素 == #f6f6f7」，
+    那把调色板也设成 #f6f6f7 时一样会过（分不清是规则画的还是调色板画的）。
+    所以这里故意把**调色板** Window 设成红色，样式表仍用标准色板：
+      像素是 #f6f6f7 → 是 #root 规则画的（规则生效）
+      像素是 #ff0000 → 规则落空，退回调色板
+    两种情况像素不同，验证方法才有鉴别力。
+    """
+
+    def test_central_widget_has_root_object_name(self, qapp):
+        """中央控件必须设 objectName="root"，否则 QSS 的 #root 规则落空"""
+        from ui.main_window import MainWindow
+        w = MainWindow()
+        try:
+            assert w.centralWidget().objectName() == "root"
+        finally:
+            w.close()
+            w.deleteLater()
+
+    def test_content_area_uses_root_background_rule(self, qapp):
+        """内容区渲染出的底色必须来自 #root 规则，而不是调色板兜底"""
+        from PySide6.QtGui import QColor, QPalette
+        from PySide6.QtWidgets import QApplication
+
+        from core.theme import get_stylesheet
+        from ui.main_window import MainWindow
+
+        app = QApplication.instance()
+        old_palette = app.palette()
+        old_stylesheet = app.styleSheet()
+        try:
+            # 调色板 Window 设成红色（与样式表里的 #f6f6f7 明显不同）
+            palette = QPalette()
+            palette.setColor(QPalette.Window, QColor("#ff0000"))
+            palette.setColor(QPalette.Base, QColor("#ff0000"))
+            app.setPalette(palette)
+            app.setStyleSheet(get_stylesheet(LIGHT_PALETTE))
+
+            w = MainWindow()
+            w.resize(1000, 700)
+            w.show()
+            qapp.processEvents()
+            try:
+                dpr = w.devicePixelRatioF()
+                image = w.grab().toImage()
+                # 取内容区右下角的空白处（那里没有卡片，也没有表格）
+                pixel = image.pixelColor(int(950 * dpr), int(650 * dpr)).name()
+            finally:
+                w.close()
+                w.deleteLater()
+
+            assert pixel.lower() == LIGHT_PALETTE["Window"].lower(), (
+                f"内容区底色是 {pixel}，不是 #root 规则规定的 "
+                f"{LIGHT_PALETTE['Window']}——#root 规则没生效"
+            )
+            # 反向确认：像素确实不是调色板的红色，否则说明没测到 #root 规则
+            assert pixel.lower() != "#ff0000", (
+                "内容区底色等于调色板色，说明底色不是 #root 规则画的，测法无效"
+            )
+        finally:
+            app.setPalette(old_palette)
+            app.setStyleSheet(old_stylesheet)
+
+
+class TestMainWindowSidebarStyle:
+    """侧边栏样式不能写死，必须交给全局样式表控制"""
+
+    def test_sidebar_has_no_inline_stylesheet(self, qapp):
+        """侧边栏相关控件不能有内联样式表
+
+        内联样式会盖掉全局样式表里 #sidebar_list 的规则：
+        侧边栏底色会变成写死的颜色，亮暗主题切换时不会跟着变。
+        """
+        from ui.main_window import MainWindow
+        w = MainWindow()
+        try:
+            assert w.sidebar_list.styleSheet() == "", \
+                "侧边栏列表带了内联样式表，会盖掉 QSS 的 #sidebar_list 规则"
+            assert w._sidebar_frame.styleSheet() == "", \
+                "侧边栏外框带了内联样式表，会盖掉 QSS 规则"
+        finally:
+            w.close()
+            w.deleteLater()
+
+    def test_workspace_stack_has_no_inline_stylesheet(self, qapp):
+        """工作区不能有内联底色（旧版写死过 background-color: #ffffff）
+
+        写死白底会把 #root 的浅灰底色挡住，内容区看上去还是一片白，
+        白色卡片就「陷」在白底里、浮不起来。
+        """
+        from ui.main_window import MainWindow
+        w = MainWindow()
+        try:
+            assert "background" not in w.stack.styleSheet().lower(), \
+                f"工作区写了内联底色：{w.stack.styleSheet()!r}"
+        finally:
+            w.close()
+            w.deleteLater()
+
+    def test_theme_combo_lives_in_header(self, qapp):
+        """主题切换控件必须搬进顶部标题区（不再挂在 QToolBar 上）"""
+        from PySide6.QtWidgets import QToolBar
+
+        from ui.main_window import MainWindow
+        w = MainWindow()
+        try:
+            assert w._theme_combo is not None, "主题下拉框没创建"
+            # 工具栏已经不存在了（原来的空工具栏占着顶部一大片空白）
+            toolbars = w.findChildren(QToolBar)
+            assert not toolbars, f"主窗口不该再有工具栏，实际有 {[t.windowTitle() for t in toolbars]}"
+            # 下拉框的祖先链里必须有 objectName="header" 的标题区
+            ancestors = w._theme_combo.parentWidget()
+            found_header = False
+            while ancestors is not None:
+                if ancestors.objectName() == "header":
+                    found_header = True
+                    break
+                ancestors = ancestors.parentWidget()
+            assert found_header, "主题下拉框不在标题区里"
+        finally:
+            w.close()
+            w.deleteLater()
