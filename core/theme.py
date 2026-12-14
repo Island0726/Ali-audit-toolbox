@@ -11,7 +11,12 @@ from enum import Enum
 
 from PySide6.QtCore import Qt, QTimer
 from PySide6.QtGui import QColor, QGuiApplication, QPalette
-from PySide6.QtWidgets import QApplication, QTableWidgetItem
+from PySide6.QtWidgets import (
+    QApplication,
+    QGroupBox,
+    QTableWidgetItem,
+    QVBoxLayout,
+)
 
 
 class ThemeMode(Enum):
@@ -90,6 +95,42 @@ DARK_PALETTE = {
     "WarnBg": "#2e2209", "WarnFg": "#fbbf24",
     "DangerBg": "#2c1517", "DangerFg": "#f87171",
 }
+
+
+def make_card(title: str = "") -> QGroupBox:
+    """创建一个「卡片」控件。
+
+    卡片 = 白底 + 圆角 + 阴影，标题在卡片内左上角。
+    之所以包一层工厂函数，是因为 Qt 样式表（QSS）不支持 box-shadow，
+    阴影只能用 QGraphicsDropShadowEffect 在代码层面实现，
+    分散到各个工具文件里写既重复又容易漏，所以统一在这里做。
+
+    返回的控件已经设好 objectName="card"（QSS 靠这个名字匹配卡片样式），
+    并且把内部 layout 的边距清零——卡片内边距完全由 QSS 的 padding 控制，
+    这样 8 个工具文件的卡片内边距才能完全一致。
+    """
+    card = QGroupBox(title)
+    card.setObjectName("card")
+
+    # 清掉 layout 自带的边距，统一交给 QSS 的 padding 控制
+    layout = card.layout()
+    if layout is None:
+        layout = QVBoxLayout(card)
+        card.setLayout(layout)
+    layout.setContentsMargins(0, 0, 0, 0)
+
+    # 亮色主题加阴影；暗色主题深底上阴影看不见，改由 QSS 的边框表达层次
+    if theme_manager.current_effective() == ThemeMode.DARK:
+        return card
+
+    from PySide6.QtWidgets import QGraphicsDropShadowEffect
+
+    shadow = QGraphicsDropShadowEffect(card)
+    shadow.setBlurRadius(CARD_SHADOW_BLUR)
+    shadow.setOffset(*CARD_SHADOW_OFFSET)
+    shadow.setColor(QColor(16, 24, 40, 28))  # 约 11% 透明度
+    card.setGraphicsEffect(shadow)
+    return card
 
 
 def apply_palette(palette_dict: dict[str, str]) -> None:
@@ -464,13 +505,20 @@ class ThemeManager:
             self._apply_effective(current)
 
 
+# 主操作按钮样式（实心琥珀 + 近黑字）。
+# 注意：QSS 里的 QPushButton#primary 规则已经能覆盖大部分场景，
+# 这个常量保留给不方便设 objectName 的地方，属于兑底。
 PRIMARY_BUTTON_STYLE = """
-    QPushButton:enabled {
-        background-color: #2d6a4f; color: white; font-weight: bold;
+    QPushButton {
+        background-color: #f59e0b;
+        color: #1c1917;
+        font-weight: bold;
+        border: none;
         border-radius: 6px;
     }
     QPushButton:disabled {
-        background-color: #ccc; color: #888;
+        background-color: #ccc;
+        color: #888;
         border-radius: 6px;
     }
 """
@@ -487,10 +535,28 @@ def get_text_color() -> QColor:
 
 
 def get_subtle_color() -> QColor:
-    """次要文字颜色（亮→灰色，暗→浅灰）"""
-    if theme_manager.current_effective() == ThemeMode.DARK:
-        return QColor("#999999")
-    return QColor("#666666")
+    """次要文字颜色（亮→#a1a1aa，暗→#8b8b93）
+
+    之前各工具文件里到处写死 "color: gray;" / "#888"，
+    在暗色主题下会变成深灰卡在深色卡片上，几乎看不见。
+    统一走这个函数，主题切换后颜色自动跟着变。
+    """
+    palette = DARK_PALETTE if theme_manager.current_effective() == ThemeMode.DARK else LIGHT_PALETTE
+    return QColor(palette["SubtleText"])
+
+
+def get_state_colors() -> dict[str, tuple[str, str]]:
+    """返回表格状态语义色：{"success": (底色, 字色), "warn": ..., "danger": ...}
+
+    这三个是审计业务语义色（成功/警告/失败），与界面风格无关，
+    但亮暗两套主题要用各自的版本，否则暗色下会看不清。
+    """
+    palette = DARK_PALETTE if theme_manager.current_effective() == ThemeMode.DARK else LIGHT_PALETTE
+    return {
+        "success": (palette["SuccessBg"], palette["SuccessFg"]),
+        "warn": (palette["WarnBg"], palette["WarnFg"]),
+        "danger": (palette["DangerBg"], palette["DangerFg"]),
+    }
 
 
 def get_warning_bg_color() -> QColor:

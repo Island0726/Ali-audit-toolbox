@@ -217,3 +217,73 @@ class TestThemeManager:
         theme_manager.apply(ThemeMode.DARK)
         dark = get_warning_bg_color()
         assert light != dark
+
+
+class TestMakeCard:
+    def test_make_card_returns_groupbox_with_object_name(self, qapp):
+        from core.theme import make_card
+        card = make_card("① 数据源")
+        assert card.objectName() == "card"
+        assert card.title() == "① 数据源"
+
+    def test_make_card_clears_layout_margins(self, qapp):
+        """卡片内边距必须由 QSS 统一控制，layout 自带 margins 要清零"""
+        from PySide6.QtWidgets import QHBoxLayout
+
+        from core.theme import make_card
+        card = make_card("测试")
+        layout = card.layout()
+        if layout is None:
+            layout = QHBoxLayout(card)
+            card.setLayout(layout)
+        layout.setContentsMargins(12, 10, 12, 10)
+        card2 = make_card("测试2")
+        assert card2.layout() is not None
+        assert card2.layout().contentsMargins().left() == 0
+
+    def test_make_card_has_shadow_in_light_theme(self, qapp):
+        """亮色主题卡片应有阴影（暗色下用边框代替）"""
+        from core.theme import ThemeMode, make_card, theme_manager
+        theme_manager.apply(ThemeMode.LIGHT)
+        card = make_card("测试")
+        assert card.graphicsEffect() is not None
+
+    def test_make_card_no_shadow_in_dark_theme(self, qapp):
+        """暗色主题卡片不加阴影（深底上不可见），靠边框表达层次"""
+        from core.theme import ThemeMode, make_card, theme_manager
+        theme_manager.apply(ThemeMode.DARK)
+        card = make_card("测试")
+        assert card.graphicsEffect() is None
+
+    def test_make_card_is_reusable_without_layout(self, qapp):
+        """make_card 返回的控件应可直接交给 setLayout 使用"""
+        from core.theme import make_card
+        card = make_card()
+        assert card.objectName() == "card"
+        assert card.title() == ""
+
+
+class TestStateColors:
+    def test_get_subtle_color_adapts_to_theme(self, qapp):
+        from core.theme import ThemeMode, get_subtle_color, theme_manager
+        theme_manager.apply(ThemeMode.LIGHT)
+        light = get_subtle_color()
+        theme_manager.apply(ThemeMode.DARK)
+        dark = get_subtle_color()
+        assert light != dark
+
+    def test_get_state_colors_has_three_states(self, qapp):
+        from core.theme import get_state_colors
+        colors = get_state_colors()
+        for key in ("success", "warn", "danger"):
+            assert key in colors
+            bg, fg = colors[key]
+            assert bg.startswith("#") and fg.startswith("#")
+
+    def test_state_colors_adapt_to_theme(self, qapp):
+        from core.theme import ThemeMode, get_state_colors, theme_manager
+        theme_manager.apply(ThemeMode.LIGHT)
+        light = get_state_colors()
+        theme_manager.apply(ThemeMode.DARK)
+        dark = get_state_colors()
+        assert light["warn"] != dark["warn"]
