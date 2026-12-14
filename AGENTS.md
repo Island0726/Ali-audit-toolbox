@@ -31,7 +31,6 @@
 - 最初只做 macOS 版本，后因全部门使用需求，增加了 **Windows 打包**（单文件 EXE + NSIS 安装包）。
 - 界面为中文，所有工具名称、按钮、提示均使用中文。
 - 变更记录见 `CHANGELOG.md`（中文），完整提交历史用 `git log` 查看；早期设计与实现计划已归档至 `docs/archive/`（详见 `docs/README.md`）。
-
 ## 技术栈
 
 | 项 | 内容 |
@@ -54,28 +53,43 @@
 │   ├── link_engine.py       # 外部链接提取与替换引擎（ZIP+XML 层处理）
 │   ├── rename_engine.py     # 批量重命名引擎（关键字替换 / 对照表）
 │   ├── sample_engine.py     # 凭证抽查引擎（科目过滤 + 多种抽样规则）
-│   ├── tbd_app.py / tbd_tagger.py / tbd_splitter.py / tbd_merge_engine.py
-│   │                        # 阿里 TBD 系列（打标、拆分、合并汇总）
+│   ├── aging_engine.py / aging_sampler.py / aging_export.py
+│   │                        # 账龄分析（往来款分档、坏账测算、抽样推荐）
+│   ├── tbd_app_widget 对应的引擎：
+│   │   tbd_tagger.py        # 阿里TBD 打标（报表科目口径、对方科目、四费表）
+│   │   tbd_splitter.py      # 阿里TBD 按法人公司拆分/合并（含行数守恒校验）
+│   │   tbd_merge_engine.py  # 阿里TBD 合并汇总
+│   │   tbd_config.py        # 配比表记忆（「沿用上次」）
 │   ├── db_connector.py      # MySQL 连接器（SQLAlchemy）
-│   ├── theme.py             # 亮色/暗色/跟随系统 主题管理
+│   ├── theme.py             # 亮色/暗色/跟随系统 主题管理 + make_card 卡片工厂
 │   ├── utils.py             # 公共函数：表头识别、sheet 选择、CSV 编码兜底
+│   ├── error_handler.py     # 全局异常兜底 + 日志（~/Library/Logs/审计九部小工具/）
+│   ├── version.py           # 版本号统一（读 core/VERSION）
 │   └── sheet_selector.py    # 工作表选择小部件（也可视为 UI 层组件）
 ├── ui/                      # 界面层：每个工具一个文件，只做界面与交互
 │   ├── main_window.py       # 主窗口：侧边栏导航 + 工作区 + 主题切换 + 拖放分发
 │   ├── rename_tool.py       # 批量修改文件名
 │   ├── journal_tool.py      # 序时帐处理
-│   ├── tbd_tool.py          # 阿里TBD打标（薄封装，复用 core.tbd_app）
+│   ├── aging_tool.py        # 账龄分析
+│   ├── tbd_tool.py / tbd_app_widget.py
+│   │                        # 阿里TBD打标（薄封装 + 实现界面）
 │   ├── ali_journal_tool.py  # 阿里TBD对方科目
 │   ├── tbd_merge_tool.py    # 阿里TBD合并汇总
 │   ├── sample_tool.py       # 凭证抽查
 │   ├── bankflow_tool.py     # 银行流水核对
-│   └── link_tool.py         # 外部链接提取替换
+│   ├── link_tool.py         # 外部链接提取替换
+│   └── _worker_base.py      # 后台线程工作基类（各工具共用）
 ├── tests/                   # pytest 测试，按引擎/工具分文件
 ├── scripts/backup.sh        # 备份脚本（改动前运行，生成 backups/ 快照）
+├── scripts/build_mac.sh     # macOS 一键打包（含 macOS 14 部署目标降级 + 签名）
 ├── docs/                    # 文档目录，索引见 docs/README.md
 │   ├── README.md            # 文档索引：哪些有效、哪些已归档
-│   ├── 审计应对措施.md       # 代码审计 22 条发现及应对（持续更新）
-│   └── archive/             # 历史归档（早期设计/计划/英文开发历史，勿删勿引用）
+│   ├── 交接文档.md          # 接手人必读：现状、快速上手、待办
+│   ├── mac安装说明.md       # macOS 安装/使用/卸载说明
+│   ├── 账龄分析使用说明.md  # 账龄分析工具使用说明
+│   ├── 审计应对措施.md      # 代码审计 22 条发现及应对（持续更新）
+│   ├── superpowers/         # AI 辅助开发的设计文档与实施计划（specs/ + plans/）
+│   └── archive/             # 历史归档（早期设计/计划/旧打包方案，勿删勿引用）
 ├── resources/icons/         # 图标资源
 ├── backups/                 # 自动备份目录（勿手工修改）
 ├── CHANGELOG.md             # 中文更改日志（每次改动必须更新）
@@ -86,6 +100,8 @@
 ├── xindongtool_onefile.spec # Windows PyInstaller 配置（单文件 EXE）
 └── start_mac.sh             # macOS 启动脚本（自动选择已装依赖的 Python）
 ```
+
+> **主窗口侧边栏共 10 个工具位**（其中「多表汇总合并」为占位、尚未实现）。
 
 ## 架构约定（重要）
 

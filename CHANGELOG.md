@@ -73,7 +73,63 @@
 
 ---
 
-## 2026-12-14 界面改版 Task 5：8 个工具的分组框改为卡片
+## 2026-12-15 整理项目文件夹：按 AGENTS.md 规范归位文档、清理过程文件
+
+**改动内容**：
+
+### ① 清理过程文件（昨天界面改版任务遗留）
+
+- 删除 `AI产出文件/temp/`（26 个文件，1.2M）：都是界面改版期间的验证脚本与截图
+  （`spike_card*.py/png`、`verify_task*.py`、`verify_c1*.py`、`t4_fix_*.png` 等），
+  一次性的过程产物，已无保留价值（规范定义 temp/ 为可随时清理的临时目录）
+- 删除 `.superpowers/`（128K）：昨天 brainstorm 生成的临时 HTML 预览与服务器状态文件
+
+### ② 文档归位到 `docs/`
+
+原 `.context/` 目录不在 AGENTS.md 的项目结构里，里面的文件已分别归位：
+
+| 原位置 | 新位置 | 说明 |
+|---|---|---|
+| `AI产出文件/docs/修复进度跟踪.md` | `docs/archive/P0P1P2修复进度跟踪-20261022.md` | 10 月那轮 P0/P1/P2 修复记录，当时 445 passed、现已 514 passed，已在文首标注归档说明 |
+| `.context/mac打包方案.md` | `docs/archive/打包方案-旧版.md` | 旧打包方案，现行流程已改为 `scripts/build_mac.sh` |
+| `.context/todo.md` | `docs/archive/凭证抽查恢复计划-202609.md` | 9 月恢复凭证抽查的计划，已执行完毕 |
+
+- 删除空的 `AI产出文件/` 目录（其内容全部处理完毕）
+
+### ③ `docs/README.md` 索引补全
+
+原来漏索引、现在补齐：
+
+- 补上遗漏的 `mac安装说明.md`（发给同事时要一起附的文档）
+- 新增「设计与实现计划（superpowers/）」一节，索引 3 份设计/计划文档
+- 归档区补上 3 份新归档文件及其过时原因
+
+### ④ `AGENTS.md` 项目结构图与实际对齐
+
+原结构图与代码现状有出入，已订正：
+
+- `core/`：补上 `aging_engine.py` 系列、`error_handler.py`、`version.py`、`tbd_config.py`；
+  更正 `tbd_app.py` → 实际已迁至 `ui/tbd_app_widget.py`
+- `ui/`：补上 `aging_tool.py`、`_worker_base.py`
+- `docs/`：补上 `superpowers/` 子目录、`mac安装说明.md`、`账龄分析使用说明.md`、`交接文档.md`
+- `scripts/`：补上 `build_mac.sh`
+- 补一句说明：侧边栏共 **10 个工具位**（其中「多表汇总合并」为占位未实现）
+
+### ⑤ `docs/交接文档.md` 工具清单订正
+
+- 工具数由「9 个」改为「**10 个**」
+- 补上漏列的「⏳ 账龄分析」工具（`aging_tool → aging_engine`）
+- 代码入口订正：`tbd_tool → tbd_app → tbd_tagger` → `tbd_tool → tbd_app_widget → tbd_tagger`
+
+**备份路径**：`backups/整理项目文件夹前`（20261215_073548）
+
+**验证**：
+- `pytest tests/ -q`：514 passed
+- `ruff check .`：All checks passed；`mypy main.py core ui`：Success
+- 本次只动文档与目录结构，未改任何业务代码
+
+---
+
 
 **改动内容**：
 - 把 8 个工具文件里的全部 20 处裸 `QGroupBox(...)` 构造换成 Task 2 卡片工厂 `make_card(...)`，
