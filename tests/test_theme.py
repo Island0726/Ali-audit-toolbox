@@ -1,12 +1,15 @@
 """主题管理测试"""
 from __future__ import annotations
 
+from PySide6.QtWidgets import QGroupBox, QPushButton
+
 from core.theme import (
     DARK_PALETTE,
     LIGHT_PALETTE,
     ThemeMode,
     apply_palette,
     get_stylesheet,
+    make_card,
     theme_manager,
 )
 
@@ -223,34 +226,106 @@ class TestMakeCard:
     def test_make_card_returns_groupbox_with_object_name(self, qapp):
         from core.theme import make_card
         card = make_card("① 数据源")
+        assert isinstance(card, QGroupBox)
         assert card.objectName() == "card"
         assert card.title() == "① 数据源"
 
     def test_make_card_clears_layout_margins(self, qapp):
-        """卡片内边距必须由 QSS 统一控制，layout 自带 margins 要清零"""
+        """卡片 layout 的边距必须被清零（由 QSS 的 padding 统一控制内边距）
+
+        注意：要在**同一个对象**上断言。QGroupBox 构造后 layout() 恒为 None，
+        make_card() 不预装 layout，所以边距是 showEvent 里清的——
+        测试需要先把 layout 装上、把卡片显示出来，再断言。
+        如果在另一个新建卡片上断言，那个新卡片不管实现怎么写边距都是 0，
+        断言就成了恒真的摆设（审查曾发现过这个 bug）。
+        """
         from PySide6.QtWidgets import QHBoxLayout
 
         from core.theme import make_card
         card = make_card("测试")
-        layout = card.layout()
-        if layout is None:
-            layout = QHBoxLayout(card)
-            card.setLayout(layout)
-        layout.setContentsMargins(12, 10, 12, 10)
-        card2 = make_card("测试2")
-        assert card2.layout() is not None
-        assert card2.layout().contentsMargins().left() == 0
+        layout = QHBoxLayout(card)
+        layout.setContentsMargins(12, 10, 12, 10)  # 模拟调用方自己设的边距
+        card.show()
+        qapp.processEvents()
+        assert card.layout() is layout, "卡片实际使用的不是调用方装的 layout"
+        assert card.layout().contentsMargins().left() == 0, "layout 边距没被清零"
+
+    def test_make_card_does_not_preinstall_layout(self, qapp):
+        """make_card() 绝不能预装 layout
+
+        如果预装了，调用方后续的 QHBoxLayout(card) 会被 Qt 丢弃，
+        卡片就变成空卡片（有标题、无内容）。这条测试守住这个约定。
+        """
+        from PySide6.QtWidgets import QHBoxLayout
+
+        from core.theme import make_card
+        card = make_card("测试")
+        assert card.layout() is None, "make_card 不该预装 layout"
+
+        # 模拟 Task 5 的替换写法：调用方自己装 layout
+        layout = QHBoxLayout(card)
+        btn = QPushButton("按钮")
+        layout.addWidget(btn)
+        assert card.layout() is layout, "调用方装的 layout 被丢弃了"
+        assert card.layout().count() == 1, "卡片内容丢失"
+        assert card.layout().indexOf(btn) >= 0
+
+    def test_make_card_supports_setlayout(self, qapp):
+        """setLayout(QFormLayout) 写法也要能用（journal_tool.py:82 就是这种）"""
+        from PySide6.QtWidgets import QFormLayout, QLineEdit
+
+        from core.theme import make_card
+        card = make_card("测试")
+        form = QFormLayout()
+        form.addRow("标签:", QLineEdit())
+        card.setLayout(form)
+        assert card.layout() is form, "setLayout 被忽略了"
+        assert card.layout().count() > 0, "表单内容丢失"
+
+    def test_make_card_shadow_follows_theme(self, qapp):
+        """卡片阴影必须跟随主题切换：暗色不加阴影，亮色必须有阴影"""
+        theme_manager.apply(ThemeMode.LIGHT)
+        card = make_card("测试")
+        assert card.graphicsEffect() is not None, "亮色主题应有阴影"
+
+        theme_manager.apply(ThemeMode.DARK)
+        assert card.graphicsEffect() is None, "暗色主题不应有阴影"
+
+        theme_manager.apply(ThemeMode.LIGHT)
+        assert card.graphicsEffect() is not None, "切回亮色应恢复阴影"
+
+    def test_make_card_shadow_does_not_block_mouse_events(self, qapp):
+        """卡片带阴影时，里面的控件必须还能正常点击
+
+        这是 Review Focus 第 4 条：若阴影拦截事件，整页不可用。
+        """
+        from PySide6.QtCore import QPoint, Qt
+        from PySide6.QtTest import QTest
+        from PySide6.QtWidgets import QHBoxLayout
+
+        theme_manager.apply(ThemeMode.LIGHT)
+        card = make_card("测试")
+        layout = QHBoxLayout(card)
+        btn = QPushButton("按钮")
+        layout.addWidget(btn)
+        card.show()
+        qapp.processEvents()
+
+        clicked = []
+        btn.clicked.connect(lambda: clicked.append(1))
+        QTest.mouseClick(btn, Qt.LeftButton, Qt.NoModifier,
+                         QPoint(btn.width() // 2, btn.height() // 2))
+        qapp.processEvents()
+        assert len(clicked) == 1, "阴影拦截了鼠标事件，卡片内控件点不动"
 
     def test_make_card_has_shadow_in_light_theme(self, qapp):
         """亮色主题卡片应有阴影（暗色下用边框代替）"""
-        from core.theme import ThemeMode, make_card, theme_manager
         theme_manager.apply(ThemeMode.LIGHT)
         card = make_card("测试")
         assert card.graphicsEffect() is not None
 
     def test_make_card_no_shadow_in_dark_theme(self, qapp):
         """暗色主题卡片不加阴影（深底上不可见），靠边框表达层次"""
-        from core.theme import ThemeMode, make_card, theme_manager
         theme_manager.apply(ThemeMode.DARK)
         card = make_card("测试")
         assert card.graphicsEffect() is None
@@ -265,12 +340,37 @@ class TestMakeCard:
 
 class TestStateColors:
     def test_get_subtle_color_adapts_to_theme(self, qapp):
-        from core.theme import ThemeMode, get_subtle_color, theme_manager
+        from core.theme import get_subtle_color
         theme_manager.apply(ThemeMode.LIGHT)
         light = get_subtle_color()
         theme_manager.apply(ThemeMode.DARK)
         dark = get_subtle_color()
         assert light != dark
+
+    def test_subtle_text_contrast_meets_wcag_aa(self):
+        """次要文字在卡片上必须达到 WCAG AA 正文对比度（4.5:1）
+
+        这些文字承载「匹配数量」「推断层级」等审计辅助信息，
+        对比度不够会直接影响审计判断，所以这是硬指标。
+        """
+
+        def luminance(hex_color: str) -> float:
+            # WCAG 相对亮度公式：先把各通道线性化再加权求和
+            h = hex_color.lstrip("#")
+            chans = [int(h[i:i + 2], 16) / 255 for i in (0, 2, 4)]
+            adjusted = [c / 12.92 if c <= 0.03928 else ((c + 0.055) / 1.055) ** 2.4
+                        for c in chans]
+            return 0.2126 * adjusted[0] + 0.7152 * adjusted[1] + 0.0722 * adjusted[2]
+
+        def contrast(a: str, b: str) -> float:
+            la, lb = luminance(a), luminance(b)
+            hi, lo = max(la, lb), min(la, lb)
+            return (hi + 0.05) / (lo + 0.05)
+
+        assert contrast(LIGHT_PALETTE["SubtleText"], LIGHT_PALETTE["Card"]) >= 4.5, \
+            "亮色次要文字对比度不足 4.5:1"
+        assert contrast(DARK_PALETTE["SubtleText"], DARK_PALETTE["Card"]) >= 4.5, \
+            "暗色次要文字对比度不足 4.5:1"
 
     def test_get_state_colors_has_three_states(self, qapp):
         from core.theme import get_state_colors

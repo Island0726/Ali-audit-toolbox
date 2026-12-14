@@ -13,9 +13,10 @@ from PySide6.QtCore import Qt, QTimer
 from PySide6.QtGui import QColor, QGuiApplication, QPalette
 from PySide6.QtWidgets import (
     QApplication,
+    QGraphicsDropShadowEffect,
     QGroupBox,
     QTableWidgetItem,
-    QVBoxLayout,
+    QWidget,
 )
 
 
@@ -62,7 +63,7 @@ LIGHT_PALETTE = {
     # 内容卡片
     "Card": "#ffffff",
     "CardBorder": "#eeeef0",
-    "SubtleText": "#a1a1aa",       # 次要说明文字
+    "SubtleText": "#71717a",       # 次要说明文字（对白卡片对比度 4.83:1，达 WCAG AA）
     # 状态语义色（表格里的成功/警告/失败标记）
     "SuccessBg": "#e7f6ed", "SuccessFg": "#137333",
     "WarnBg": "#fef3c7", "WarnFg": "#92400e",
@@ -97,7 +98,32 @@ DARK_PALETTE = {
 }
 
 
-def make_card(title: str = "") -> QGroupBox:
+class CardGroupBox(QGroupBox):
+    """卡片控件：白底 + 圆角 + 阴影，标题在卡片内左上角。
+
+    之所以做成子类而不是工厂函数，是因为要等调用方把 layout 装好之后
+    才能拿到它并清零边距——而调用方是在 make_card() 返回之后才设 layout 的。
+    如果在工厂函数里就预装 layout，调用方后续的 QHBoxLayout(card)
+    会被 Qt 丢弃（Qt 发现控件已有 layout 就不要新的了），
+    后续 addWidget 加的控件全部落进被丢弃的 layout，卡片变成空白。
+    """
+
+    def __init__(self, title: str = "", parent: QWidget | None = None):
+        super().__init__(title, parent)
+        # QSS 靠 objectName="card" 匹配卡片样式（圆角、底色、内边距）
+        self.setObjectName("card")
+
+    def showEvent(self, event) -> None:
+        # 显示时 layout 已经由调用方装好了，这时清零边距。
+        # 注意每次 show 都要清：像 journal_tool 有先隐藏后补设 layout 的卡片，
+        # 二次显示时也要保证边距归零（内边距统一交给 QSS 的 padding 控制）。
+        lay = self.layout()
+        if lay is not None:
+            lay.setContentsMargins(0, 0, 0, 0)
+        super().showEvent(event)
+
+
+def make_card(title: str = "") -> CardGroupBox:
     """创建一个「卡片」控件。
 
     卡片 = 白底 + 圆角 + 阴影，标题在卡片内左上角。
@@ -105,30 +131,23 @@ def make_card(title: str = "") -> QGroupBox:
     阴影只能用 QGraphicsDropShadowEffect 在代码层面实现，
     分散到各个工具文件里写既重复又容易漏，所以统一在这里做。
 
-    返回的控件已经设好 objectName="card"（QSS 靠这个名字匹配卡片样式），
-    并且把内部 layout 的边距清零——卡片内边距完全由 QSS 的 padding 控制，
-    这样 8 个工具文件的卡片内边距才能完全一致。
+    **不要在这里装 layout**——调用方会在拿到返回值之后自己设 layout
+    （QHBoxLayout(card) 或 setLayout(...) 两种写法都要能用），
+    提前装会被 Qt 丢弃。边距的清零改由 CardGroupBox 在 showEvent 里做。
     """
-    card = QGroupBox(title)
-    card.setObjectName("card")
-
-    # 清掉 layout 自带的边距，统一交给 QSS 的 padding 控制
-    layout = card.layout()
-    if layout is None:
-        layout = QVBoxLayout(card)
-        card.setLayout(layout)
-    layout.setContentsMargins(0, 0, 0, 0)
+    card = CardGroupBox(title)
+    # 登记到主题管理器：用户切换主题时由 _refresh_cards 统一刷新阴影，
+    # 否则亮色建的卡片切到暗色后还带着阴影（违反「暗色不加阴影」）。
+    theme_manager.register_card(card)
 
     # 亮色主题加阴影；暗色主题深底上阴影看不见，改由 QSS 的边框表达层次
     if theme_manager.current_effective() == ThemeMode.DARK:
         return card
 
-    from PySide6.QtWidgets import QGraphicsDropShadowEffect
-
     shadow = QGraphicsDropShadowEffect(card)
     shadow.setBlurRadius(CARD_SHADOW_BLUR)
     shadow.setOffset(*CARD_SHADOW_OFFSET)
-    shadow.setColor(QColor(16, 24, 40, 28))  # 约 11% 透明度
+    shadow.setColor(QColor(16, 24, 40, 48))  # 约 19% 透明度，肉眼可见但不脏
     card.setGraphicsEffect(shadow)
     return card
 
@@ -433,6 +452,7 @@ class ThemeManager:
         self._mode = ThemeMode.AUTO
         self._auto_poll_timer: QTimer | None = None
         self._on_change_callbacks: list = []
+        self._cards: list = []   # 已创建的卡片，用于主题切换时刷新阴影
 
     def apply(self, mode: ThemeMode) -> None:
         """应用指定主题"""
@@ -459,6 +479,33 @@ class ThemeManager:
         """主题变化回调"""
         self._on_change_callbacks.append(callback)
 
+    def register_card(self, card) -> None:
+        """登记卡片，主题切换时统一更新阴影"""
+        self._cards.append(card)
+
+    def _refresh_cards(self, mode: ThemeMode) -> None:
+        """按新主题刷新所有卡片的阴影（暗色不加阴影，靠边框）
+
+        没有这个刷新通道的话，卡片阴影只由创建瞬间的主题决定：
+        亮色建的卡片切到暗色后仍带阴影、暗色建的卡片切到亮色后没有阴影，
+        两个方向都违反规格。
+        """
+        for card in self._cards:
+            # 只处理本模块创建的卡片，防止外部塞进来的控件出意外
+            if not isinstance(card, CardGroupBox):
+                continue
+            # 先摘掉旧阴影（setGraphicsEffect(None) 会顺带删除旧 effect）；
+            # Qt 运行时完全支持传 None，只是 PySide6 的类型存根没标 None，
+            # 所以这里要显式忽略类型检查
+            card.setGraphicsEffect(None)  # type: ignore[arg-type]
+            if mode == ThemeMode.DARK:
+                continue
+            shadow = QGraphicsDropShadowEffect(card)
+            shadow.setBlurRadius(CARD_SHADOW_BLUR)
+            shadow.setOffset(*CARD_SHADOW_OFFSET)
+            shadow.setColor(QColor(16, 24, 40, 48))
+            card.setGraphicsEffect(shadow)
+
     def _detect_system(self) -> ThemeMode:
         """检测系统主题（macOS / Windows / Linux）"""
         try:
@@ -476,6 +523,10 @@ class ThemeManager:
         app = QApplication.instance()
         if app is not None:
             app.setStyleSheet(get_stylesheet(palette))
+
+        # 主题一变就刷新所有卡片的阴影（要在通知回调之前完成，
+        # 这样回调里拿到的卡片已经是新主题的样子）
+        self._refresh_cards(mode)
 
         # 通知所有回调（让 main_window 更新 sidebar 等）
         for cb in self._on_change_callbacks:
@@ -507,7 +558,7 @@ class ThemeManager:
 
 # 主操作按钮样式（实心琥珀 + 近黑字）。
 # 注意：QSS 里的 QPushButton#primary 规则已经能覆盖大部分场景，
-# 这个常量保留给不方便设 objectName 的地方，属于兑底。
+# 这个常量保留给不方便设 objectName 的地方，属于兜底。
 PRIMARY_BUTTON_STYLE = """
     QPushButton {
         background-color: #f59e0b;
@@ -535,7 +586,7 @@ def get_text_color() -> QColor:
 
 
 def get_subtle_color() -> QColor:
-    """次要文字颜色（亮→#a1a1aa，暗→#8b8b93）
+    """次要文字颜色（亮→#71717a，暗→#8b8b93）
 
     之前各工具文件里到处写死 "color: gray;" / "#888"，
     在暗色主题下会变成深灰卡在深色卡片上，几乎看不见。
