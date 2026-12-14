@@ -5,6 +5,39 @@
 
 ---
 
+## 2026-12-14 界面改版 Task 5：8 个工具的分组框改为卡片
+
+**改动内容**：
+- 把 8 个工具文件里的全部 20 处裸 `QGroupBox(...)` 构造换成 Task 2 卡片工厂 `make_card(...)`，
+  工具页从「灰色毛坯分组框」升级为「白底、圆角、带阴影的现代卡片」。
+  具体分布：`journal_tool.py`（4）、`sample_tool.py`（3）、`tbd_app_widget.py`（4）、
+  `tbd_merge_tool.py`（3）、`bankflow_tool.py`（2）、`rename_tool.py`（2）、
+  `link_tool.py`（1）、`ali_journal_tool.py`（1）。
+- 卡片标题里的编号前缀（`1️⃣` `①` 等）全部保留；仅去掉 `ali_journal_tool.py`
+  的装饰性 emoji `📄`（与其余 7 个工具风格对齐）。
+- 紧跟构造之后的原有代码（`QHBoxLayout(card)`、`setLayout(...)`、
+  `setContentsMargins(12,10,12,10)` 等）**原封不动保留**：`make_card()` 不预装 layout，
+  由调用方后续装上；显式边距会被 `CardGroupBox.showEvent` 清零（内边距统一由
+  QSS 的 padding 控制，8 个工具视觉一致），留着的调用无害。
+- 替换后 8 个文件里 `QGroupBox` 不再被使用，同步删掉了各自的 import，
+  并在 `from core.theme import ...` 行追加 `make_card`
+  （`journal_tool.py` / `tbd_app_widget.py` / `tbd_merge_tool.py` 原先没有顶层
+  theme 导入，按字母序新增了一行）。
+- 新增测试 `tests/test_theme.py::TestCardsAcrossTools`：
+  ① 扫描 `ui/` 全目录确认无裸 `QGroupBox(` 构造（注释行豁免）；
+  ② 实例化 `JournalTool`，断言全部分组框的 `objectName == "card"`。
+  两条测试替换前验证过会变红（有鉴别力），替换后变绿。
+- **不改**：`core/theme.py`、主按钮样式（Task 6）、灰色文字（Task 6）、
+  `aging_tool.py`（tab 布局，不卡片化，Task 8）、`tbd_tool.py`（薄封装，本身无分组框）。
+- **验证**：`pytest tests/ -q` 490 passed（基线 488 + 新增 2）；`ruff check .` 全绿；
+  `mypy main.py core ui` 无问题；`grep -rn "QGroupBox(" ui/` 无残留。
+  另用离屏渲染逐个切换 8 个工具页截图检查：每页卡片均为白底、有内容（非空白卡片），
+  `journal_tool` 两个默认隐藏的列映射卡片显示后边距清零、子控件完整可见。
+
+**备份路径**：`backups/任务5工具页卡片化/`（改动后快照，20261214_232429）
+
+---
+
 ## 2026-12-14 界面改版 Task 4 审查修复：视口级联样式、主题退订泄漏、侧边栏底色
 
 **改动内容**：
