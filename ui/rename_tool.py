@@ -28,7 +28,7 @@ from PySide6.QtWidgets import (
 
 from core.rename_engine import RenameEngine, RenamePreviewItem
 from core.sheet_selector import SheetSelector
-from core.theme import PRIMARY_BUTTON_STYLE, get_state_colors
+from core.theme import PRIMARY_BUTTON_STYLE, ThemeMode, get_state_colors, theme_manager
 from ui._worker_base import WorkerThread
 
 
@@ -52,6 +52,12 @@ class RenameTool(QWidget):
         self._execute_ok = False
 
         self._setup_ui()
+
+        # 语义红（冲突行）是「写进单元格的固定色」，不像普通文字那样由 QSS
+        # 的 QTableWidget{color} 统一接管。不订阅主题变化的话，亮色时渲出来
+        # 的深红（#b42318）会一直留在单元格里，切到暗色后暗底（#1a1a1d）上
+        # 对比度只有约 2.64:1，看不清——所以切主题时必须手动重刷。
+        theme_manager.on_change(self._on_theme_changed)
 
     def _setup_ui(self) -> None:
         layout = QVBoxLayout(self)
@@ -434,6 +440,9 @@ class RenameTool(QWidget):
             "unchanged": "➖",
         }
 
+        # 冲突行的语义红在循环外取一次色板即可：get_state_colors() 每次调用
+        # 都会重新判断主题并构造新字典，放在循环里会随行数被重复调用 N 次。
+        danger_fg = QColor(get_state_colors()["danger"][1])
         for row, item in enumerate(self._preview_items):
             icon = status_icons.get(item.status, "?")
             self.preview_table.setItem(row, 0, QTableWidgetItem(f"{icon} {item.status}"))
@@ -441,12 +450,28 @@ class RenameTool(QWidget):
             self.preview_table.setItem(row, 2, QTableWidgetItem(item.new_name))
 
             if item.status == "conflict":
-                # 语义红：标出匹配失败项。颜色从主题状态色取（danger 字色），
-                # 不写死纯红，亮/暗主题下都有足够对比度。
+                # 语义红：标出匹配失败项。颜色取当前主题的 danger 字色，
+                # 切主题后由 _on_theme_changed 重刷（见 __init__ 的订阅）。
                 for col in range(3):
                     cell = self.preview_table.item(row, col)
                     if cell:
-                        cell.setForeground(QColor(get_state_colors()["danger"][1]))
+                        cell.setForeground(danger_fg)
+
+    def _on_theme_changed(self, mode: ThemeMode) -> None:
+        """主题切换后重新给冲突行上色。
+
+        冲突行的语义红是「写进单元格的固定色」，切主题后不会自动跟随，
+        所以这里按新主题的 danger 字色把已有冲突行整行 3 列重新刷一遍，
+        否则暗色主题下会残留亮色的深红（对比度不够，看不清）。
+        """
+        danger_fg = QColor(get_state_colors()["danger"][1])
+        for row, item in enumerate(self._preview_items):
+            if item.status != "conflict":
+                continue
+            for col in range(self.preview_table.columnCount()):
+                cell = self.preview_table.item(row, col)
+                if cell is not None:
+                    cell.setForeground(danger_fg)
 
     def _count_statuses(self) -> dict[str, int]:
         counts = {"ok": 0, "unmatched": 0, "conflict": 0, "unchanged": 0}
