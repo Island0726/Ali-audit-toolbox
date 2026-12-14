@@ -30,6 +30,7 @@ from PySide6.QtWidgets import (
     QStyle,
     QStyledItemDelegate,
     QStyleOptionViewItem,
+    QToolBar,
     QVBoxLayout,
     QWidget,
 )
@@ -216,7 +217,11 @@ class MainWindow(QMainWindow):
 
         self._widget_instances: dict[int, QWidget] = {}
 
-        # 主题：切换控件在 _build_header() 里创建，这里先占位
+        # 主题：切换控件在 _build_header() 里创建（原来挂在顶部工具栏上，
+        # 现在搬进标题区，顶部那片空白就是这么腾出来的）
+        # _theme_toolbar 保留为 None 占位：旧代码里有引用它的地方，
+        # 删掉会连带改其他文件；它现在永远是 None。
+        self._theme_toolbar: QToolBar | None = None
         self._theme_combo: QComboBox | None = None
 
         self._setup_ui()
