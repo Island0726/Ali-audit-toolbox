@@ -5,6 +5,36 @@
 
 ---
 
+## 2026-12-14 界面改版 Task 4 审查修复：视口级联样式、主题退订泄漏、侧边栏底色
+
+**改动内容**：
+- **删除滚动区视口的内联样式**（`ui/main_window.py`）。原代码给视口设了
+  `background: transparent`，但 Qt 的内联样式会**级联到全部后代**，把卡片、文件列表、
+  表格的白底规则全部打掉——内容区与卡片同色，「浅灰底 + 白卡片浮起来」的改版核心视觉目标落空。
+  实测删掉后 TBD 页卡片内列表恢复 `#ffffff`、内容区保持 `#f6f6f7`，两边都对。
+- **修正主题回调退订写法**。原写法 `lambda cb=self._theme_changed_cb:` 在析构前把绑定方法
+  捕获成默认参数，而 PySide6 绑定方法在宿主 C++ 对象析构后 `__eq__` 失效，
+  `off_change` 的 `in list` 判 False，退订失败——每次创建/销毁 MainWindow 泄漏 2 个死回调
+  （Task 3 刚修掉的同类泄漏）。改为与 `rename_tool.py` 一致的「调用时查属性」写法，
+  实测构造 3 个 → 销毁 → 回调数回落到 0。
+- **侧边栏外框改用调色板** `setAutoFillBackground(True)` + `setPalette(Window)`，
+  去掉 `paintEvent` 自绘。自绘会完全跳过 QSS 绘制路径，以后想加边框/圆角都加不上。
+  真正干扰调色板的是 `WA_StyledBackground` 属性（让框架走 QSS 绘制覆盖调色板），
+  已去掉——不是原先注释说的「polish 冲掉」。
+- 删除无消费者的死属性 `_theme_toolbar` 及其 `QToolBar` import（原注释说「删掉会连带改其他文件」，全仓 grep 无此引用）。
+- `_apply_sidebar_style()` 去掉未使用的 `mode` 参数（次要色由 `get_subtle_color()` 自己查当前主题）。
+- **测试重写**：原 `test_content_area_uses_root_background_rule` 断言「`#root` 规则生效」，
+  但归因实验证明这是假命题——删掉 `#root`/`#header` 规则、调色板设红，三种情况灰底占比完全一样（29.5%），
+  灰底不是这些规则画的。改为直接断言**视觉结果**（内容区浅灰底 + 卡片白底 + 视口无内联样式 + 外框无 WA_StyledBackground），
+  三个变异（加回视口内联 / 加回 WA_StyledBackground / 关掉 autoFill）全部变红。
+
+**验证结果**：`pytest tests/ -q` **486 passed**（基线 482 + 新增 4）；离屏 485 passed + 1 个 Task 1 已知遗留；ruff / mypy 干净。
+变异验证 3/3 变红；回调泄漏复现脚本：创建 3 个 → 销毁 → 回调 0（修复前残留 3）。
+
+**备份路径**：`backups/task4-审查修复前/`（已 `ls` 确认存在）
+
+---
+
 ## 2026-12-14 界面改版 Task 4：主窗口改造（深色侧边栏 + 顶部标题区）
 
 **改动内容**：这是界面改版里用户第一眼能看到的部分。原来顶部有一条大片空白
