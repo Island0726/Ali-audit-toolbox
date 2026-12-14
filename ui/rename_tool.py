@@ -59,6 +59,16 @@ class RenameTool(QWidget):
         # 对比度只有约 2.64:1，看不清——所以切主题时必须手动重刷。
         theme_manager.on_change(self._on_theme_changed)
 
+        # 退订主题回调：控件销毁时如果不退订，回调列表会一直累积
+        # （每次打开工具都追加一个），造成内存泄漏。
+        # 用 destroyed 信号而不是 closeEvent：destroyed 对 deleteLater()
+        # 和父控件销毁都生效，而 closeEvent 只在窗口关闭时触发。
+        # 注意 destroyed 触发时控件已部分销毁，回调里不能访问控件成员，
+        # 所以这里只做退订这一步。
+        self.destroyed.connect(
+            lambda: theme_manager.off_change(self._on_theme_changed)
+        )
+
     def _setup_ui(self) -> None:
         layout = QVBoxLayout(self)
         layout.setContentsMargins(20, 20, 20, 20)

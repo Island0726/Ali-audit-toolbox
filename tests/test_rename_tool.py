@@ -5,6 +5,7 @@ import os
 import tempfile
 
 import pytest
+from PySide6.QtCore import QTimer
 
 _app = None
 
@@ -147,3 +148,24 @@ class TestRenameToolEndToEnd:
         files = os.listdir(temp_dir)
         assert "report_final_a.txt" in files
         assert "other_file.txt" in files
+
+    def test_theme_callback_not_accumulated(self, qapp):
+        """反复构造工具不应让主题回调列表无限增长
+
+        RenameTool 在 __init__ 里订阅了主题变化回调，如果销毁时不退订，
+        每次打开工具都会往回调列表里追加一个死回调，造成内存泄漏。
+        这里反复构造 + 销毁 3 次，验证回调数不增加。
+        """
+        from core.theme import theme_manager
+        from ui.rename_tool import RenameTool
+
+        before = len(theme_manager._on_change_callbacks)
+        for _ in range(3):
+            tool = RenameTool()
+            tool.deleteLater()
+        # 让 DeferredDelete 落地：deleteLater() 只是预约删除，
+        # 要等事件循环跑起来才会真正析构并触发 destroyed 信号（退订）
+        QTimer.singleShot(50, qapp.quit)
+        qapp.exec()
+        after = len(theme_manager._on_change_callbacks)
+        assert after <= before, f"主题回调累积了：{before} → {after}"

@@ -486,6 +486,16 @@ class ThemeManager:
         """主题变化回调"""
         self._on_change_callbacks.append(callback)
 
+    def off_change(self, callback) -> None:
+        """取消主题变化回调订阅
+
+        工具页订阅了主题变化后，必须在销毁时退订，
+        否则每次打开工具都会往列表里追加一个死回调，
+        列表无限增长（内存泄漏）。
+        """
+        if callback in self._on_change_callbacks:
+            self._on_change_callbacks.remove(callback)
+
     def register_card(self, card) -> None:
         """登记卡片，主题切换时统一更新阴影
 
