@@ -5,7 +5,27 @@
 
 ---
 
-## 2026-12-14 界面改版 Task 3：审查修复（语义红跟随主题 + 补回归保护）
+## 2026-12-14 界面改版 Task 3：主题回调退订修复（内存泄漏）
+
+**改动内容**：上一轮给 RenameTool 加了主题订阅（`theme_manager.on_change`），
+但 ThemeManager 只有订阅没有退订——工具页销毁后回调仍留在列表里，
+审计人员反复打开/关闭工具页时回调无限累积（实测构造 5 次后回调数 0→5），
+每次切主题都要遍历一堆死对象。本轮修复：
+- **`core/theme.py`**：新增 `off_change()` 方法，按回调身份从订阅列表移除。
+- **`ui/rename_tool.py`**：`__init__` 里用 `destroyed` 信号在控件销毁时自动退订
+  （`destroyed` 对 `deleteLater()` 和父控件销毁都生效；回调里只做退订，
+  不碰控件成员——destroyed 触发时控件已部分销毁）。
+- **`tests/test_rename_tool.py`**：新增回归测试 `test_theme_callback_not_accumulated`，
+  反复构造+销毁 3 次，断言回调数不增长；已验证鉴别力（去掉退订后测试变红）。
+- `theme.py` 里 `_apply_effective()` 的 try/except 兜底保留：它负责
+  「单个回调出错不打断主题切换」，退订负责「列表不无限增长」，两件事互补。
+
+**验证**：`pytest tests/ -q` 472 passed；离屏 `QT_QPA_PLATFORM=offscreen` 下
+471 passed + 1 个 Task 1 遗留失败（基线不变）；ruff / mypy 无新增告警。
+
+**备份路径**：`backups/20261214_200841_Task3回调退订修复前/`
+
+---
 
 **改动内容**：代码审查发现 3 个 Important + 4 个 Minor，本轮修复：
 - **`ui/rename_tool.py`（Important）**：上一轮把冲突行语义红换成主题色，但颜色是在渲染时
