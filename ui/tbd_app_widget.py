@@ -84,7 +84,7 @@ class TBDMainWidget(QWidget):
         self.project_period = QLineEdit()
         self.standard_combo = QComboBox()
         self.standard_combo.addItems(["新准则", "旧制度"])  # 报表科目口径
-        self.split_check = QCheckBox("按法人公司拆分文件（勾选后需提供法人公司名称索引表）")
+        self.split_check = QCheckBox("按法人公司拆分/合并文件（上传索引表可把分公司合并到法人公司；不传则按公司代码拆）")
         self.use_last = {"acct": QCheckBox("沿用上次"), "index": QCheckBox("沿用上次")}
         self.uploaded_path: dict[str, str | None] = {"acct": None, "index": None}
         self.remembered_path: dict[str, str | None] = {"acct": None, "index": None}
@@ -361,8 +361,9 @@ class TBDMainWidget(QWidget):
             errors.append("请选择输出目录")
         if self._get_table_path("acct") is None:
             errors.append("请上传科目代码汇总表（或勾选沿用上次）")
-        if self.split_check.isChecked() and self._get_table_path("index") is None:
-            errors.append("已勾选拆分，但未提供法人公司名称索引表（请上传或勾选沿用上次）")
+        # 法人公司名称索引表现在是可选的：
+        # 勾选拆分时如果上传了索引表，就按「法人公司代码」把分公司合并成一份；
+        # 没上传就按「公司代码」拆，不合并。所以这里不再报错。
         return errors
 
     def _browse_output_dir(self):
