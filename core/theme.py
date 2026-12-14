@@ -7,8 +7,10 @@
 """
 from __future__ import annotations
 
+import weakref
 from enum import Enum
 
+import shiboken6
 from PySide6.QtCore import Qt, QTimer
 from PySide6.QtGui import QColor, QGuiApplication, QPalette
 from PySide6.QtWidgets import (
@@ -452,7 +454,12 @@ class ThemeManager:
         self._mode = ThemeMode.AUTO
         self._auto_poll_timer: QTimer | None = None
         self._on_change_callbacks: list = []
-        self._cards: list = []   # 已创建的卡片，用于主题切换时刷新阴影
+        # 已创建卡片的弱引用注册表，主题切换时刷新阴影。
+        # 为什么用弱引用：卡片（控件）会随窗口关闭被析构，
+        # 如果这里存强引用，析构后注册表里就留下悬空对象，
+        # 主题一切换就去碰它 → RuntimeError，而且 theme_manager
+        # 是模块级单例，污染是永久的（之后每次 apply() 都抛）。
+        self._card_refs: list = []
 
     def apply(self, mode: ThemeMode) -> None:
         """应用指定主题"""
@@ -480,8 +487,38 @@ class ThemeManager:
         self._on_change_callbacks.append(callback)
 
     def register_card(self, card) -> None:
-        """登记卡片，主题切换时统一更新阴影"""
-        self._cards.append(card)
+        """登记卡片，主题切换时统一更新阴影
+
+        存弱引用（weakref.ref）而不是控件本身：卡片被销毁后
+        注册表里的引用会自动「查无此人」，不会长期攥着已析构的对象。
+        """
+        self._card_refs.append(weakref.ref(card))
+
+    def _alive_cards(self) -> list:
+        """取出仍然有效的卡片，并顺手剔除已销毁的死引用。
+
+        为什么不只用 weakref 判断：PySide6 的弱引用代理在 C++ 对象
+        析构后，调用 ref() 本身就会抛 RuntimeError（不是返回 None），
+        所以必须先 try/except 再用 shiboken6.isValid() 二次确认——
+        isValid 遇到已析构对象不会抛异常，只会返回 False。
+        两关都过了才敢碰这个对象。
+        """
+        alive = []
+        dead = []
+        for ref in self._card_refs:
+            try:
+                obj = ref()  # 解出弱引用；C++ 已析构时这里会抛 RuntimeError
+            except RuntimeError:
+                dead.append(ref)
+                continue
+            if obj is None or not shiboken6.isValid(obj):
+                dead.append(ref)
+                continue
+            alive.append(obj)
+        if dead:
+            # 顺手清掉死引用，注册表不会越积越肥
+            self._card_refs = [r for r in self._card_refs if r not in dead]
+        return alive
 
     def _refresh_cards(self, mode: ThemeMode) -> None:
         """按新主题刷新所有卡片的阴影（暗色不加阴影，靠边框）
@@ -490,7 +527,7 @@ class ThemeManager:
         亮色建的卡片切到暗色后仍带阴影、暗色建的卡片切到亮色后没有阴影，
         两个方向都违反规格。
         """
-        for card in self._cards:
+        for card in self._alive_cards():
             # 只处理本模块创建的卡片，防止外部塞进来的控件出意外
             if not isinstance(card, CardGroupBox):
                 continue

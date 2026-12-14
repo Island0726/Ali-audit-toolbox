@@ -295,28 +295,98 @@ class TestMakeCard:
         assert card.graphicsEffect() is not None, "切回亮色应恢复阴影"
 
     def test_make_card_shadow_does_not_block_mouse_events(self, qapp):
-        """卡片带阴影时，里面的控件必须还能正常点击
+        """卡片带阴影时，里面的控件必须还能被「真实命中点击」点到
 
         这是 Review Focus 第 4 条：若阴影拦截事件，整页不可用。
+
+        为什么不能直接 QTest.mouseClick(btn, ...)：那是把事件直接
+        派发给 btn，不做命中测试——就算按钮被遮挡控件盖住（用户
+        真实点击会被遮挡控件吃掉），它照样报成功（假绿），
+        而且阴影根本不在事件派发路径上，测试无鉴别力。
+
+        正确写法是从顶层窗口的全局坐标发起：
+        1) QApplication.widgetAt() 查这个全局点命中的到底是谁；
+        2) 确认命中的是按钮才派发点击，验证 clicked 真的触发。
+        若将来有人往卡片上加了会拦截事件的东西（比如盖一个遮挡控件），
+        widgetAt 就命中不到按钮 → 测试变红。
+
+        离屏环境两个坑（本机实测结论，不写会踩）：
+        - 卡片必须放进顶层窗口并 resize+show，否则 widgetAt/全局坐标不可信；
+        - QWidget.mapFrom(跨控件) 走全局坐标往返，窗口未真正映射到屏幕时
+          会算出荒谬坐标，所以 childAt 的坐标用 btn.pos()+按钮中心自己拼。
         """
-        from PySide6.QtCore import QPoint, Qt
+        from PySide6.QtCore import Qt
         from PySide6.QtTest import QTest
-        from PySide6.QtWidgets import QHBoxLayout
+        from PySide6.QtWidgets import QApplication, QHBoxLayout, QVBoxLayout, QWidget  # noqa: F401  # QApplication 供 widgetAt 命中测试用
 
         theme_manager.apply(ThemeMode.LIGHT)
+
+        # 卡片装进顶层窗口并 show，让几何真正生效
+        window = QWidget()
+        outer = QVBoxLayout(window)
         card = make_card("测试")
-        layout = QHBoxLayout(card)
+        inner = QHBoxLayout(card)
         btn = QPushButton("按钮")
-        layout.addWidget(btn)
-        card.show()
+        inner.addWidget(btn)
+        outer.addWidget(card)
+        window.resize(300, 200)
+        window.show()
         qapp.processEvents()
 
+        # 1) 真实命中测试：从全局坐标看这个点命中的是谁。
+        #    阴影是 QGraphicsEffect 不是控件，不会出现在命中结果里；
+        #    但任何「会拦截事件的遮挡控件」都会被它抓出来。
+        global_pos = btn.mapToGlobal(btn.rect().center())
+        hit = QApplication.widgetAt(global_pos)
+        assert hit is btn, (
+            f"按钮被 {type(hit).__name__} 挡住了，用户真实点击会被它吃掉"
+            if hit is not None
+            else "按钮中心的全局坐标没命中任何控件（窗口几何未生效，写法有误）"
+        )
+
+        # 2) 命中确认后再派发点击，验证事件真的送达按钮
         clicked = []
         btn.clicked.connect(lambda: clicked.append(1))
-        QTest.mouseClick(btn, Qt.LeftButton, Qt.NoModifier,
-                         QPoint(btn.width() // 2, btn.height() // 2))
+        QTest.mouseClick(hit, Qt.LeftButton, Qt.NoModifier,
+                         hit.mapFromGlobal(global_pos))
         qapp.processEvents()
-        assert len(clicked) == 1, "阴影拦截了鼠标事件，卡片内控件点不动"
+        assert len(clicked) == 1, "命中按钮后点击，clicked 信号没触发——事件被拦截"
+
+        # 3) childAt 命中双保险：卡片内坐标能命中测试到按钮，
+        #    说明按钮在卡片的事件路由路径上没被遮挡
+        btn_center_in_card = btn.pos() + btn.rect().center()
+        assert card.childAt(btn_center_in_card) is btn, \
+            "卡片的 childAt 找不到按钮，按钮被遮挡（事件路由路径断了）"
+
+        window.close()
+
+    def test_theme_apply_survives_deleted_card(self, qapp):
+        """卡片被析构后切主题，theme_manager 绝不能抛异常
+
+        注册表存弱引用 + shiboken6.isValid() 过滤。如果误改回强引用：
+        卡片 deleteLater() 析构后，_refresh_cards 一碰悬空对象就抛
+        RuntimeError，且异常发生在 on_change 回调之前——侧边栏刷新等
+        回调全不执行；theme_manager 是模块级单例，之后每次 apply() 都抛，
+        污染是永久的（连主窗口构造都会炸）。这条测试钉住这条底线。
+        """
+        from PySide6.QtCore import QTimer
+
+        theme_manager.apply(ThemeMode.LIGHT)
+        card = make_card("析构实验卡片")
+        try:
+            # deleteLater() 只是「标记待删」，要进一次事件循环
+            # DeferredDelete 才真正落地，C++ 对象才真正析构
+            card.deleteLater()
+            QTimer.singleShot(50, qapp.quit)
+            qapp.exec()
+
+            # 关键断言：析构之后连续切两次主题都必须安然无恙
+            theme_manager.apply(ThemeMode.DARK)
+            theme_manager.apply(ThemeMode.LIGHT)
+        finally:
+            # theme_manager 是模块级单例，注册表里可能残留本测试
+            # 或之前测试析构卡片留下的死引用；清空防止污染后续测试
+            theme_manager._card_refs.clear()
 
     def test_make_card_has_shadow_in_light_theme(self, qapp):
         """亮色主题卡片应有阴影（暗色下用边框代替）"""
