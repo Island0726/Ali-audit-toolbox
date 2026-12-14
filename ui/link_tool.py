@@ -8,7 +8,6 @@ from PySide6.QtWidgets import (
     QButtonGroup,
     QCheckBox,
     QFileDialog,
-    QGroupBox,
     QHBoxLayout,
     QHeaderView,
     QLabel,
@@ -24,7 +23,7 @@ from PySide6.QtWidgets import (
 )
 
 from core.link_engine import LinkEngine, LinkInfo
-from core.theme import PRIMARY_BUTTON_STYLE, get_text_color
+from core.theme import PRIMARY_BUTTON_STYLE, make_card
 from ui._worker_base import WorkerThread
 
 
@@ -80,7 +79,7 @@ class LinkTool(QWidget):
         layout.setSpacing(12)
 
         # ── 文件夹选择 ──
-        folder_group = QGroupBox("选择文件夹")
+        folder_group = make_card("选择文件夹")
         folder_layout = QHBoxLayout(folder_group)
 
         self.edit_folder = QLineEdit()
@@ -248,9 +247,8 @@ class LinkTool(QWidget):
         self._edit_replacements: list[QLineEdit] = []
 
         for row, (link, _info) in enumerate(self._links.items()):
-            # 原链接 — 显式设置文字颜色 + 允许换行
+            # 原链接 — 文字色交给 QSS 统一接管（不写死，主题切换自动跟随）
             item = QTableWidgetItem(link)
-            item.setForeground(get_text_color())
             item.setToolTip(link)  # hover 查看完整路径
             self.link_table.setItem(row, 0, item)
 

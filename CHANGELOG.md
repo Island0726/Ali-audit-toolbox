@@ -5,6 +5,225 @@
 
 ---
 
+## 2026-12-14 界面改版 Task 5：8 个工具的分组框改为卡片
+
+**改动内容**：
+- 把 8 个工具文件里的全部 20 处裸 `QGroupBox(...)` 构造换成 Task 2 卡片工厂 `make_card(...)`，
+  工具页从「灰色毛坯分组框」升级为「白底、圆角、带阴影的现代卡片」。
+  具体分布：`journal_tool.py`（4）、`sample_tool.py`（3）、`tbd_app_widget.py`（4）、
+  `tbd_merge_tool.py`（3）、`bankflow_tool.py`（2）、`rename_tool.py`（2）、
+  `link_tool.py`（1）、`ali_journal_tool.py`（1）。
+- 卡片标题里的编号前缀（`1️⃣` `①` 等）全部保留；仅去掉 `ali_journal_tool.py`
+  的装饰性 emoji `📄`（与其余 7 个工具风格对齐）。
+- 紧跟构造之后的原有代码（`QHBoxLayout(card)`、`setLayout(...)`、
+  `setContentsMargins(12,10,12,10)` 等）**原封不动保留**：`make_card()` 不预装 layout，
+  由调用方后续装上；显式边距会被 `CardGroupBox.showEvent` 清零（内边距统一由
+  QSS 的 padding 控制，8 个工具视觉一致），留着的调用无害。
+- 替换后 8 个文件里 `QGroupBox` 不再被使用，同步删掉了各自的 import，
+  并在 `from core.theme import ...` 行追加 `make_card`
+  （`journal_tool.py` / `tbd_app_widget.py` / `tbd_merge_tool.py` 原先没有顶层
+  theme 导入，按字母序新增了一行）。
+- 新增测试 `tests/test_theme.py::TestCardsAcrossTools`：
+  ① 扫描 `ui/` 全目录确认无裸 `QGroupBox(` 构造（注释行豁免）；
+  ② 实例化 `JournalTool`，断言全部分组框的 `objectName == "card"`。
+  两条测试替换前验证过会变红（有鉴别力），替换后变绿。
+- **不改**：`core/theme.py`、主按钮样式（Task 6）、灰色文字（Task 6）、
+  `aging_tool.py`（tab 布局，不卡片化，Task 8）、`tbd_tool.py`（薄封装，本身无分组框）。
+- **验证**：`pytest tests/ -q` 490 passed（基线 488 + 新增 2）；`ruff check .` 全绿；
+  `mypy main.py core ui` 无问题；`grep -rn "QGroupBox(" ui/` 无残留。
+  另用离屏渲染逐个切换 8 个工具页截图检查：每页卡片均为白底、有内容（非空白卡片），
+  `journal_tool` 两个默认隐藏的列映射卡片显示后边距清零、子控件完整可见。
+
+**备份路径**：`backups/任务5工具页卡片化/`（改动后快照，20261214_232429）
+
+---
+
+## 2026-12-14 界面改版 Task 4 审查修复：视口级联样式、主题退订泄漏、侧边栏底色
+
+**改动内容**：
+- **删除滚动区视口的内联样式**（`ui/main_window.py`）。原代码给视口设了
+  `background: transparent`，但 Qt 的内联样式会**级联到全部后代**，把卡片、文件列表、
+  表格的白底规则全部打掉——内容区与卡片同色，「浅灰底 + 白卡片浮起来」的改版核心视觉目标落空。
+  实测删掉后 TBD 页卡片内列表恢复 `#ffffff`、内容区保持 `#f6f6f7`，两边都对。
+- **修正主题回调退订写法**。原写法 `lambda cb=self._theme_changed_cb:` 在析构前把绑定方法
+  捕获成默认参数，而 PySide6 绑定方法在宿主 C++ 对象析构后 `__eq__` 失效，
+  `off_change` 的 `in list` 判 False，退订失败——每次创建/销毁 MainWindow 泄漏 2 个死回调
+  （Task 3 刚修掉的同类泄漏）。改为与 `rename_tool.py` 一致的「调用时查属性」写法，
+  实测构造 3 个 → 销毁 → 回调数回落到 0。
+- **侧边栏外框改用调色板** `setAutoFillBackground(True)` + `setPalette(Window)`，
+  去掉 `paintEvent` 自绘。自绘会完全跳过 QSS 绘制路径，以后想加边框/圆角都加不上。
+  真正干扰调色板的是 `WA_StyledBackground` 属性（让框架走 QSS 绘制覆盖调色板），
+  已去掉——不是原先注释说的「polish 冲掉」。
+- 删除无消费者的死属性 `_theme_toolbar` 及其 `QToolBar` import（原注释说「删掉会连带改其他文件」，全仓 grep 无此引用）。
+- `_apply_sidebar_style()` 去掉未使用的 `mode` 参数（次要色由 `get_subtle_color()` 自己查当前主题）。
+- **修正侧边栏委托选中态的字宽计算**（I-4）：选中态的 QSS 画的是 `font-weight: 600` 的加粗字，
+  加粗后字更宽；原来用普通字重的 `horizontalAdvance` 算「工具名占多宽」，
+  算出来的名字右边界偏小，「（即将推出）」标注会画到名字上面（重叠）。
+  改为选中态改用加粗字体的度量（`QFont.Weight.DemiBold`，与 QSS 的 600 对齐）。
+- **测试重写**：原 `test_content_area_uses_root_background_rule` 断言「`#root` 规则生效」，
+  但它的测法是**在整窗右下角采一个点**——那个点落在工具页的表格/斑马纹上，
+  根本碰不到中央控件的底色，所以把 objectName 改成 `not_root` 也不会变红（无鉴别力）。
+  改为：临时藏起中央控件的子控件，**直接量中央控件自己的底色**，
+  并加一条自检测试断言「root 与 not_root 两种采样结果必须不同」。
+  实测 `root` = `#f6f6f7`（确实是 `#root` 规则画的）、`not_root` = `#ff0000`（退回调色板）——
+  证明 `#root` 规则**是生效的**，之前的结论（死规则）来自采样点选错。
+  同时保留「视觉结果」测试（内容区浅灰底 + 卡片白底 + 视口无内联样式 +
+  外框无 `WA_StyledBackground`），四个变异全部变红。
+- **新增测试** `test_tool_registry_has_no_emoji`（I-1）：直接查 `_tools` 登记表的
+  `name`/`icon` 字段——原测试只查渲染出来的文字，而 `icon` 字段根本没被引用，藏了 emoji 测不出来。
+- **新增测试** `test_theme_callback_not_accumulated`（C-2 回归网）：
+  反复构造 + 销毁主窗口，断言主题回调列表不增长。
+
+**验证结果**：`pytest tests/ -q` **488 passed**（基线 482 + 新增 6）；
+离屏 487 passed + 1 个 Task 1 已知遗留失败（`test_stylesheet_zebra_stripes_actually_visible`，
+在 `f7fc0fb` 上同样失败，与本次改动无关）；ruff / mypy 干净。
+变异验证 5/5 变红（not_root / 默认参数退订 / icon 塞 emoji / 视口内联 / WA_StyledBackground）；
+回调泄漏复现脚本：构造 3 个 → 销毁 → 回调 0（修复前残留 3）。
+视觉自查：TBD 页卡片内文件列表底色 `#ffffff`、内容区底色 `#f6f6f7`（暗色主题对应 `#1a1a1d` / `#0d0d0f`）。
+
+**备份路径**：`backups/task4-审查修复前/`（已 `ls` 确认存在）
+
+---
+
+## 2026-12-14 界面改版 Task 4：主窗口改造（深色侧边栏 + 顶部标题区）
+
+**改动内容**：这是界面改版里用户第一眼能看到的部分。原来顶部有一条大片空白
+（工具栏只有右边一个主题下拉框），侧边栏是浅色的、内容区纯白，两块像两个产品拼在一起。
+本轮把主窗口改成「石墨黑侧边栏 + 顶部标题区」：
+
+- **`ui/main_window.py`**
+  - `_ToolDef` 增加 `desc` 字段，10 条工具说明文案写在 `_tools` 列表里——
+    这样**不用改任何工具界面文件**，保持「各工具只改一处」的原则。
+  - 侧边栏：去掉 10 个 emoji 改纯文字；宽度 200 → 190；顶部加「心动tool」品牌字；
+    「多表汇总合并」未推出，用次要色 + 「（即将推出）」小字标注。
+  - 顶部新增标题区：左边是工具名（15pt 粗体）+ 一句话说明（9pt 次要色），
+    右边是主题切换下拉框；原来的空 `QToolBar` 整个删掉（顶部那片空白就是这么来的）。
+  - 切工具时标题区同步更新（`_on_tool_changed` 里加两行）。
+  - `_apply_sidebar_style()` 改写：侧边栏底色不再用 `setStyleSheet()` 写死
+    （那会盖掉 Task 1 写的 QSS 规则），现在只负责给未推出的工具重新上一次次要色
+    （次要色随主题变化，切主题时要重刷；用空 QBrush 表示「交给 QSS 决定颜色」）。
+  - 主题订阅加了 `destroyed` 自动退订，与工具页的写法保持一致。
+- **`tests/test_theme.py`**：新增 `TestMainWindowLayout`、`TestMainWindowRootBackground`、
+  `TestMainWindowSidebarStyle` 三个类共 10 条测试。
+
+**三个实现上的坑（都是实测踩出来的，记下来免得以后重踩）**：
+
+1. **QSS 的 `::item{color}` 优先级高于 `item.setForeground()`**。
+   全局样式表里 `QListWidget#sidebar_list::item { color: ... }` 这条规则，
+   会把逐项设的前景色盖掉——实测设了次要色的项照样渲染成侧边栏文字色，
+   两项颜色完全一样（详见 `AI产出文件/scripts/probe_real_qss_foreground.py`）。
+   所以「未推出的工具用次要色」**光靠 setForeground 是看不出来的**，
+   本轮为此加了一个自定义委托 `_SidebarItemDelegate`：背景、选中底色、琥珀竖条
+   仍然交给 QSS 画，文字自己用次要色画（位置按 QSS 的 padding 与焦点边距算，
+   保证与普通项的文字起点完全对齐，实测都是 x=20.5）。
+
+2. **中央控件必须设 `objectName="root"`**，Task 1 样式表里的
+   `QWidget#root { background: {Window}; }` 才落空。这是审查员点名要确认的一条。
+   但光设 objectName 还不够：滚动区的视口默认会刷自己的白色底，
+   把 root 的浅灰底色挡住，内容区看上去还是一片白、白色卡片浮不起来。
+   所以视口要设成透明（`scroll.viewport().setStyleSheet("background: transparent;")`），
+   内容区底色才真的由 #root 规则画出来。
+
+3. **侧边栏外框的底色不能用调色板设**。全局样式表只写了 `#sidebar_list` 的底色，
+   品牌字所在的 `QFrame#sidebar` 没有规则，若不管它会继承应用底色（亮色是浅灰），
+   而品牌字是白字——白字压浅灰等于看不见。试过用 `setPalette()` 设石墨黑，
+   但窗口 `show()` 时 Qt 会重新 polish 控件把手动的调色板冲掉（实测又变回浅灰）。
+   最后改成自己 `paintEvent` 画底色，不受 polish 影响，亮暗主题都稳。
+
+**测试有效性验证**（临时改坏 → 变红 → 还原，7 个用例全部实测通过，
+脚本见 `AI产出文件/scripts/verify_test_effectiveness.sh`）：
+侧边栏加回 emoji → 变红；删掉某条工具的 desc → 变红；删掉标题更新代码 → 变红；
+中央控件不设 root → 变红；给工作区写死内联白底 → 变红；
+主题下拉框搬回工具栏 → 变红；侧边栏列表写内联底色 → 变红。
+
+**验证结果**：`pytest tests/ -q` 482 passed（472 基线 + 新增 10）；
+ruff 无告警；mypy 无告警（35 个文件）。
+视觉自查脚本 `AI产出文件/scripts/verify_main_window_look.py` 全绿：
+亮色内容区 #f6f6f7 / 侧边栏 #18181b / 未推出项文字 #71717a，
+暗色内容区 #0d0d0f / 侧边栏 #121214。
+
+**备份路径**：`backups/task4-主窗口侧边栏与标题区前/`
+
+---
+
+## 2026-12-14 界面改版 Task 3：主题回调退订修复（内存泄漏）
+
+**改动内容**：上一轮给 RenameTool 加了主题订阅（`theme_manager.on_change`），
+但 ThemeManager 只有订阅没有退订——工具页销毁后回调仍留在列表里，
+审计人员反复打开/关闭工具页时回调无限累积（实测构造 5 次后回调数 0→5），
+每次切主题都要遍历一堆死对象。本轮修复：
+- **`core/theme.py`**：新增 `off_change()` 方法，按回调身份从订阅列表移除。
+- **`ui/rename_tool.py`**：`__init__` 里用 `destroyed` 信号在控件销毁时自动退订
+  （`destroyed` 对 `deleteLater()` 和父控件销毁都生效；回调里只做退订，
+  不碰控件成员——destroyed 触发时控件已部分销毁）。
+- **`tests/test_rename_tool.py`**：新增回归测试 `test_theme_callback_not_accumulated`，
+  反复构造+销毁 3 次，断言回调数不增长；已验证鉴别力（去掉退订后测试变红）。
+- `theme.py` 里 `_apply_effective()` 的 try/except 兜底保留：它负责
+  「单个回调出错不打断主题切换」，退订负责「列表不无限增长」，两件事互补。
+
+**验证**：`pytest tests/ -q` 472 passed；离屏 `QT_QPA_PLATFORM=offscreen` 下
+471 passed + 1 个 Task 1 遗留失败（基线不变）；ruff / mypy 无新增告警。
+
+**备份路径**：`backups/20261214_200841_Task3回调退订修复前/`
+
+---
+
+**改动内容**：代码审查发现 3 个 Important + 4 个 Minor，本轮修复：
+- **`ui/rename_tool.py`（Important）**：上一轮把冲突行语义红换成主题色，但颜色是在渲染时
+  求值一次写进单元格的，而这个工具不订阅主题变化——切到暗色后残留亮色的深红
+  （#b42318 在暗底上对比度只有约 2.64:1，比原来的纯红 4.34:1 更差）。
+  现在在 `__init__` 里订阅 `theme_manager.on_change`，新增 `_on_theme_changed()` 回调，
+  切主题后把冲突行整行 3 列重新上色；顺手把 `get_state_colors()` 从循环里挪到循环外
+  （原来每行冲突都重新读一次色板，Minor）。
+- **`tests/test_link_tool.py`（新建，Important）**：`_populate_link_table()` 此前零测试覆盖，
+  把写死前景色的那行加回去 pytest 仍全绿，而 Task 6 会大改 link_tool，风险高。
+  新增测试断言链接单元格前景色为 NoBrush（继承态），谁写回 setForeground 谁就弄红它。
+- **`tests/test_theme_populate.py`**：
+  - （Important）像素断言从「精确等于 #fef3c7」改为逐通道 ±6 容差 + 命中数 > 100：
+    离屏渲染（offscreen，CI/无显示器环境）会做颜色插值，实际渲出的是 #fef2c8 等
+    近似色，精确匹配在离屏平台必红；改完后离屏下也绿，且 QSS 加 item 背景规则
+    时仍会变红（鉴别力没丢）。
+  - （Minor）删掉 `test_warn_bg_survives_stylesheet`：与 `tests/test_theme.py` 的正则版
+    重复且更弱（只查一个色板、只查字面量）。
+  - （Minor）新增 autouse fixture：每个测试后复原主题模式与全局样式表，
+    不再让 DARK/样式表泄漏给后续测试。
+  - 新增 `test_conflict_fg_refreshed_on_theme_switch`：亮色下填出冲突行 → 切暗色 →
+    断言前景色变成暗色的 #f87171。
+- **`CHANGELOG.md`（Minor）**：上一轮条目的备份路径写成
+  `backups/Task3-修表格前景色写死/20261214_194850/`，实际目录里没有时间戳这层，已改正。
+
+**测试有效性验证**（临时改坏 → 变红 → 还原，四条全部实测通过）：
+去掉 on_change 订阅 → 语义红刷新测试红；加回 setForeground → link_tool 测试红；
+像素断言改回精确匹配 @ 离屏 → 红；QSS 加 item 背景规则 → 像素测试红。
+
+**验证结果**：`pytest tests/ -q` 471 passed（470 基线 + 新增 2 − 删除 1）；
+`QT_QPA_PLATFORM=offscreen` 下 470 passed + 1 failed（仅已知的 Task 1 斑马纹遗留）；
+ruff / mypy 均无告警。
+
+**备份路径**：`backups/task3-审查修复前快照/`（改动前）、`backups/auto_20261214_200621/`（提交时自动）
+
+---
+
+## 2026-12-14 界面改版 Task 3：修复表格文字色写死的硬伤
+
+**改动内容**：
+- **`core/theme.py`**：删掉 `populate_table()` 里写死单元格前景色的那一行
+  `item.setForeground(QColor(0, 0, 0) if not dark else QColor("#f0f0f0"))`，
+  以及因此不再需要的 `dark` 变量赋值。改坏前的问题：亮色主题下加载完数据后切到暗色主题，
+  表格里的字还是黑色，深色底上黑字完全看不见（审计人员会漏看数据）。
+  现在文字色由 QSS 的 `QTableWidget { color: ... }` 统一接管，主题切换自动跟随。
+- **`ui/link_tool.py`**：删掉外部链接表格里写死文字色的 `item.setForeground(get_text_color())`，
+  同步从 import 中去掉不再使用的 `get_text_color`（保留 `PRIMARY_BUTTON_STYLE`，Task 6 才改）。
+- **`ui/rename_tool.py`**：批量重命名预览表「冲突行」的语义红保留，但改用主题状态色
+  `get_state_colors()["danger"][1]`（亮色 #b42318 / 暗色 #f87171），不再写死纯红 (255,0,0)。
+- **`tests/test_theme_populate.py`**：新增 4 个测试——前景色不写死（2 个）、
+  QSS 不得含 item 背景规则（1 个）、像素级验证 setBackground 的琥珀底真实可见（1 个）。
+  三种改坏场景均实测变红（写死浅灰/黑色前景、QSS 加 item 背景规则）。
+
+**验证结果**：`pytest tests/ -q` 470 passed（基线 466 + 新增 4）；ruff / mypy 均无告警。
+
+**备份路径**：`backups/Task3-修表格前景色写死/`
+
 ## 2026-12-14 阿里TBD打标：拆分文件名去掉项目负责人前缀
 
 **改动内容**：

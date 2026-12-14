@@ -13,7 +13,6 @@ from PySide6.QtWidgets import (
     QComboBox,
     QFileDialog,
     QFormLayout,
-    QGroupBox,
     QHBoxLayout,
     QHeaderView,
     QLabel,
@@ -36,7 +35,7 @@ from core.bankflow_engine import (
     read_data_file,
 )
 from core.sheet_selector import SheetSelector
-from core.theme import PRIMARY_BUTTON_STYLE
+from core.theme import PRIMARY_BUTTON_STYLE, make_card
 from core.utils import find_best_sheet, smart_header_row
 from ui._worker_base import WorkerThread
 
@@ -102,7 +101,7 @@ class BankflowTool(QWidget):
         splitter = QSplitter(Qt.Vertical)
 
         # ── 1. 序时账 ──
-        gl_group = QGroupBox("1️⃣ 序时账")
+        gl_group = make_card("1️⃣ 序时账")
         gl_layout = QVBoxLayout(gl_group)
 
         gl_file_row = QHBoxLayout()
@@ -150,7 +149,7 @@ class BankflowTool(QWidget):
         splitter.addWidget(gl_group)
 
         # ── 2. 银行流水 ──
-        bank_group = QGroupBox("2️⃣ 银行流水")
+        bank_group = make_card("2️⃣ 银行流水")
         bank_layout = QVBoxLayout(bank_group)
 
         bank_file_row = QHBoxLayout()

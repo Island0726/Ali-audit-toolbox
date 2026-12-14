@@ -11,7 +11,6 @@ from PySide6.QtWidgets import (
     QComboBox,
     QFileDialog,
     QGridLayout,
-    QGroupBox,
     QHBoxLayout,
     QHeaderView,
     QLabel,
@@ -28,7 +27,7 @@ from PySide6.QtWidgets import (
 
 from core.rename_engine import RenameEngine, RenamePreviewItem
 from core.sheet_selector import SheetSelector
-from core.theme import PRIMARY_BUTTON_STYLE
+from core.theme import PRIMARY_BUTTON_STYLE, ThemeMode, get_state_colors, make_card, theme_manager
 from ui._worker_base import WorkerThread
 
 
@@ -53,13 +52,29 @@ class RenameTool(QWidget):
 
         self._setup_ui()
 
+        # 语义红（冲突行）是「写进单元格的固定色」，不像普通文字那样由 QSS
+        # 的 QTableWidget{color} 统一接管。不订阅主题变化的话，亮色时渲出来
+        # 的深红（#b42318）会一直留在单元格里，切到暗色后暗底（#1a1a1d）上
+        # 对比度只有约 2.64:1，看不清——所以切主题时必须手动重刷。
+        theme_manager.on_change(self._on_theme_changed)
+
+        # 退订主题回调：控件销毁时如果不退订，回调列表会一直累积
+        # （每次打开工具都追加一个），造成内存泄漏。
+        # 用 destroyed 信号而不是 closeEvent：destroyed 对 deleteLater()
+        # 和父控件销毁都生效，而 closeEvent 只在窗口关闭时触发。
+        # 注意 destroyed 触发时控件已部分销毁，回调里不能访问控件成员，
+        # 所以这里只做退订这一步。
+        self.destroyed.connect(
+            lambda: theme_manager.off_change(self._on_theme_changed)
+        )
+
     def _setup_ui(self) -> None:
         layout = QVBoxLayout(self)
         layout.setContentsMargins(20, 20, 20, 20)
         layout.setSpacing(12)
 
         # ── 顶部：文件夹选择 ──
-        folder_group = QGroupBox("选择文件夹")
+        folder_group = make_card("选择文件夹")
         folder_layout = QHBoxLayout(folder_group)
 
         self.edit_folder = QLineEdit()
@@ -156,7 +171,7 @@ class RenameTool(QWidget):
         layout.addWidget(self.tab_widget)
 
         # ── 底部：预览表格 + 执行按钮 ──
-        preview_group = QGroupBox("预览")
+        preview_group = make_card("预览")
         preview_layout = QVBoxLayout(preview_group)
 
         self.preview_table = QTableWidget()
@@ -434,6 +449,9 @@ class RenameTool(QWidget):
             "unchanged": "➖",
         }
 
+        # 冲突行的语义红在循环外取一次色板即可：get_state_colors() 每次调用
+        # 都会重新判断主题并构造新字典，放在循环里会随行数被重复调用 N 次。
+        danger_fg = QColor(get_state_colors()["danger"][1])
         for row, item in enumerate(self._preview_items):
             icon = status_icons.get(item.status, "?")
             self.preview_table.setItem(row, 0, QTableWidgetItem(f"{icon} {item.status}"))
@@ -441,10 +459,28 @@ class RenameTool(QWidget):
             self.preview_table.setItem(row, 2, QTableWidgetItem(item.new_name))
 
             if item.status == "conflict":
+                # 语义红：标出匹配失败项。颜色取当前主题的 danger 字色，
+                # 切主题后由 _on_theme_changed 重刷（见 __init__ 的订阅）。
                 for col in range(3):
                     cell = self.preview_table.item(row, col)
                     if cell:
-                        cell.setForeground(QColor(255, 0, 0))
+                        cell.setForeground(danger_fg)
+
+    def _on_theme_changed(self, mode: ThemeMode) -> None:
+        """主题切换后重新给冲突行上色。
+
+        冲突行的语义红是「写进单元格的固定色」，切主题后不会自动跟随，
+        所以这里按新主题的 danger 字色把已有冲突行整行 3 列重新刷一遍，
+        否则暗色主题下会残留亮色的深红（对比度不够，看不清）。
+        """
+        danger_fg = QColor(get_state_colors()["danger"][1])
+        for row, item in enumerate(self._preview_items):
+            if item.status != "conflict":
+                continue
+            for col in range(self.preview_table.columnCount()):
+                cell = self.preview_table.item(row, col)
+                if cell is not None:
+                    cell.setForeground(danger_fg)
 
     def _count_statuses(self) -> dict[str, int]:
         counts = {"ok": 0, "unmatched": 0, "conflict": 0, "unchanged": 0}

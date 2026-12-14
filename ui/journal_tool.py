@@ -9,7 +9,6 @@ from PySide6.QtWidgets import (
     QComboBox,
     QFileDialog,
     QFormLayout,
-    QGroupBox,
     QHBoxLayout,
     QHeaderView,
     QLabel,
@@ -27,6 +26,7 @@ from core.journal_engine import (
     JournalEngine,
 )
 from core.sheet_selector import SheetSelector
+from core.theme import make_card
 from core.utils import find_best_sheet
 
 
@@ -55,7 +55,7 @@ class JournalTool(QWidget):
         layout.setSpacing(12)
 
         # ── 1. 科目余额表上传 ──
-        balance_group = QGroupBox("1️⃣ 上传科目余额表")
+        balance_group = make_card("1️⃣ 上传科目余额表")
         balance_layout = QHBoxLayout(balance_group)
 
         self.edit_balance = QLineEdit()
@@ -78,7 +78,7 @@ class JournalTool(QWidget):
 
         # 余额表列映射
         self.balance_form = QFormLayout()
-        self.balance_form_widget = QGroupBox("余额表列映射")
+        self.balance_form_widget = make_card("余额表列映射")
         self.balance_form_widget.setLayout(self.balance_form)
         self.combo_balance_code = QComboBox()
         self.combo_balance_code.currentTextChanged.connect(self._on_balance_changed)
@@ -92,7 +92,7 @@ class JournalTool(QWidget):
         self.balance_form_widget.setVisible(False)
 
         # ── 2. 序时帐上传 ──
-        journal_group = QGroupBox("2️⃣ 上传序时帐")
+        journal_group = make_card("2️⃣ 上传序时帐")
         journal_layout = QHBoxLayout(journal_group)
 
         self.edit_journal = QLineEdit()
@@ -114,7 +114,7 @@ class JournalTool(QWidget):
         layout.addWidget(journal_group)
 
         # 序时帐列映射
-        self.journal_form_widget = QGroupBox("序时帐列映射")
+        self.journal_form_widget = make_card("序时帐列映射")
         self.journal_form = QFormLayout(self.journal_form_widget)
         self.combo_date = QComboBox()
         self.combo_voucher_type = QComboBox()

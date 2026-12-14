@@ -12,7 +12,6 @@ from PySide6.QtCore import QObject, Signal
 from PySide6.QtWidgets import (
     QAbstractItemView,
     QFileDialog,
-    QGroupBox,
     QHBoxLayout,
     QInputDialog,
     QLabel,
@@ -26,6 +25,7 @@ from PySide6.QtWidgets import (
 )
 
 from core.tbd_merge_engine import TBDMergeEngine
+from core.theme import make_card
 
 
 class _MergeBridge(QObject):
@@ -72,7 +72,7 @@ class TBDMergeTool(QWidget):
         layout.setSpacing(8)
 
         # ── ① TBD 文件 ──
-        file_box = QGroupBox("① 历次 TBD 文件（已打标，支持 xlsx / csv）")
+        file_box = make_card("① 历次 TBD 文件（已打标，支持 xlsx / csv）")
         file_layout = QVBoxLayout(file_box)
         btn_row = QHBoxLayout()
         self.btn_add = QPushButton("➕ 添加 TBD 文件")
@@ -97,7 +97,7 @@ class TBDMergeTool(QWidget):
         layout.addWidget(file_box)
 
         # ── ② 操作 ──
-        btn_box = QGroupBox("② 操作")
+        btn_box = make_card("② 操作")
         btn_layout = QHBoxLayout(btn_box)
         self.btn_check = QPushButton("🔍 检查并合并")
         self.btn_check.clicked.connect(self._on_check_merge)
@@ -118,7 +118,7 @@ class TBDMergeTool(QWidget):
         layout.addWidget(self.progress)
 
         # ── ③ 日志 ──
-        log_box = QGroupBox("处理日志")
+        log_box = make_card("处理日志")
         log_layout = QVBoxLayout(log_box)
         self.log_text = QTextEdit()
         self.log_text.setReadOnly(True)
