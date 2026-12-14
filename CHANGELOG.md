@@ -5,6 +5,44 @@
 
 ---
 
+## 2026-12-14 界面改版 Task 3：审查修复（语义红跟随主题 + 补回归保护）
+
+**改动内容**：代码审查发现 3 个 Important + 4 个 Minor，本轮修复：
+- **`ui/rename_tool.py`（Important）**：上一轮把冲突行语义红换成主题色，但颜色是在渲染时
+  求值一次写进单元格的，而这个工具不订阅主题变化——切到暗色后残留亮色的深红
+  （#b42318 在暗底上对比度只有约 2.64:1，比原来的纯红 4.34:1 更差）。
+  现在在 `__init__` 里订阅 `theme_manager.on_change`，新增 `_on_theme_changed()` 回调，
+  切主题后把冲突行整行 3 列重新上色；顺手把 `get_state_colors()` 从循环里挪到循环外
+  （原来每行冲突都重新读一次色板，Minor）。
+- **`tests/test_link_tool.py`（新建，Important）**：`_populate_link_table()` 此前零测试覆盖，
+  把写死前景色的那行加回去 pytest 仍全绿，而 Task 6 会大改 link_tool，风险高。
+  新增测试断言链接单元格前景色为 NoBrush（继承态），谁写回 setForeground 谁就弄红它。
+- **`tests/test_theme_populate.py`**：
+  - （Important）像素断言从「精确等于 #fef3c7」改为逐通道 ±6 容差 + 命中数 > 100：
+    离屏渲染（offscreen，CI/无显示器环境）会做颜色插值，实际渲出的是 #fef2c8 等
+    近似色，精确匹配在离屏平台必红；改完后离屏下也绿，且 QSS 加 item 背景规则
+    时仍会变红（鉴别力没丢）。
+  - （Minor）删掉 `test_warn_bg_survives_stylesheet`：与 `tests/test_theme.py` 的正则版
+    重复且更弱（只查一个色板、只查字面量）。
+  - （Minor）新增 autouse fixture：每个测试后复原主题模式与全局样式表，
+    不再让 DARK/样式表泄漏给后续测试。
+  - 新增 `test_conflict_fg_refreshed_on_theme_switch`：亮色下填出冲突行 → 切暗色 →
+    断言前景色变成暗色的 #f87171。
+- **`CHANGELOG.md`（Minor）**：上一轮条目的备份路径写成
+  `backups/Task3-修表格前景色写死/20261214_194850/`，实际目录里没有时间戳这层，已改正。
+
+**测试有效性验证**（临时改坏 → 变红 → 还原，四条全部实测通过）：
+去掉 on_change 订阅 → 语义红刷新测试红；加回 setForeground → link_tool 测试红；
+像素断言改回精确匹配 @ 离屏 → 红；QSS 加 item 背景规则 → 像素测试红。
+
+**验证结果**：`pytest tests/ -q` 471 passed（470 基线 + 新增 2 − 删除 1）；
+`QT_QPA_PLATFORM=offscreen` 下 470 passed + 1 failed（仅已知的 Task 1 斑马纹遗留）；
+ruff / mypy 均无告警。
+
+**备份路径**：`backups/task3-审查修复前快照/`（改动前）、`backups/auto_20261214_200621/`（提交时自动）
+
+---
+
 ## 2026-12-14 界面改版 Task 3：修复表格文字色写死的硬伤
 
 **改动内容**：
@@ -23,7 +61,7 @@
 
 **验证结果**：`pytest tests/ -q` 470 passed（基线 466 + 新增 4）；ruff / mypy 均无告警。
 
-**备份路径**：`backups/Task3-修表格前景色写死/20261214_194850/`
+**备份路径**：`backups/Task3-修表格前景色写死/`
 
 ---
 
