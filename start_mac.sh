@@ -1,5 +1,5 @@
 #!/bin/bash
-# 心动tool 启动脚本 — 使用本机共享的系统 Python
+# 审计九部小工具 启动脚本 — 使用本机共享的系统 Python
 #
 # 环境约定：本机所有项目共用 Homebrew 的系统 Python（/opt/homebrew/bin/python3，3.15.2），
 # 依赖已全部装在系统 Python 里，不再单独创建虚拟环境。

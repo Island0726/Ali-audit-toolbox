@@ -6,7 +6,7 @@ PIP ?= $(PYTHON) -m pip
 .PHONY: help install-dev test lint typecheck build-mac build-win clean
 
 help:
-	@echo "心动tool 构建命令:"
+	@echo "审计九部小工具 构建命令:"
 	@echo "  make install-dev   安装开发依赖 (ruff, mypy, pyinstaller) 到系统 Python"
 	@echo "  make test          运行全部测试"
 	@echo "  make lint          运行 ruff 检查"

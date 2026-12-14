@@ -1,14 +1,14 @@
 # -*- mode: python ; coding: utf-8 -*-
-"""心动tool PyInstaller 构建配置。
+"""审计九部小工具 PyInstaller 构建配置。
 
 用法:
   Windows:  pyinstaller xindongtool.spec --noconfirm   (生成 dist/XindongTool/ onedir 目录)
-  macOS:    pyinstaller xindongtool.spec --noconfirm   (生成 dist/心动tool.app/)
+  macOS:    pyinstaller xindongtool.spec --noconfirm   (生成 dist/审计九部小工具.app/)
 
 之后用 installer.nsi (Windows) 或 create-dmg (macOS) 封装为单文件安装包。
 
 注意: exe/目录名使用 ASCII（XindongTool），避免 Windows 命令行/批处理的中文编码问题；
-      macOS .app 名与界面显示名仍为中文（心动tool）。
+      macOS .app 名与界面显示名仍为中文（审计九部小工具）。
 """
 import sys
 from pathlib import Path
@@ -96,11 +96,11 @@ if sys.platform == "darwin":
     # macOS 单文件模式：生成 .app bundle
     app = BUNDLE(
         exe,
-        name="心动tool.app",
+        name="审计九部小工具.app",
         icon=ICON_MAC,
         bundle_identifier="com.island.xindong-tool",
         info_plist={
-            "CFBundleDisplayName": "心动tool",
+            "CFBundleDisplayName": "审计九部小工具",
             "CFBundleShortVersionString": APP_VERSION,
             "NSHighResolutionCapable": True,
         },

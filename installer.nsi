@@ -1,4 +1,4 @@
-﻿; 心动tool NSIS 安装脚本
+﻿; 审计九部小工具 NSIS 安装脚本
 ;
 ; 用法:
 ;   1. 先运行: python -m PyInstaller xindongtool.spec --noconfirm
@@ -13,7 +13,7 @@ Unicode True
   !define APP_VERSION "1.0.1"
 !endif
 
-!define APP_NAME "心动tool"
+!define APP_NAME "审计九部小工具"
 !define APP_DIR_NAME "XindongTool"
 !define APP_EXE "XindongTool.exe"
 !define PRODUCT_PUBLISHER "Audit Toolbox"

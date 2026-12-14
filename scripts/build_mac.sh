@@ -1,13 +1,13 @@
 #!/bin/bash
 # =============================================================================
-# 心动tool — macOS 一键打包脚本
+# 审计九部小工具 — macOS 一键打包脚本
 #
 # 用法:
 #   bash scripts/build_mac.sh
 #
 # 产出:
-#   dist/心动tool-<版本号>-macOS-arm64.app.zip    ← 裸 .app 分发包（zip 单文件）
-#   dist/心动tool-<版本号>-macOS-arm64.dmg       ← 拖拽安装版（DMG）
+#   dist/审计九部小工具-<版本号>-macOS-arm64.app.zip    ← 裸 .app 分发包（zip 单文件）
+#   dist/审计九部小工具-<版本号>-macOS-arm64.dmg       ← 拖拽安装版（DMG）
 #
 # 流程: PyInstaller 构建 .app → ad-hoc 签名 → 校验 → 封装 DMG + zip → 拷回项目
 # =============================================================================
@@ -41,7 +41,7 @@ DIST_PATH="$STAGE_ROOT/dist"      # PyInstaller 输出的 .app
 # 组装 DMG 内容用的临时目录（下面用 mktemp 现建，每轮独立、互不干扰）
 DMG_STAGE=""
 
-APP_NAME="心动tool.app"
+APP_NAME="审计九部小工具.app"
 APP_PATH="$DIST_PATH/$APP_NAME"
 
 PYTHON="${PYTHON:-python3}"
@@ -57,11 +57,11 @@ if [ -z "$VERSION" ]; then
   exit 1
 fi
 
-DMG_NAME="心动tool-${VERSION}-macOS-arm64.dmg"
-ZIP_NAME="心动tool-${VERSION}-macOS-arm64.app.zip"
+DMG_NAME="审计九部小工具-${VERSION}-macOS-arm64.dmg"
+ZIP_NAME="审计九部小工具-${VERSION}-macOS-arm64.app.zip"
 
 echo "═══════════════════════════════════════════════════════════"
-echo "  心动tool macOS 打包"
+echo "  审计九部小工具 macOS 打包"
 echo "  版本: $VERSION"
 echo "  项目: $PROJECT_ROOT"
 echo "  构建区: $STAGE_ROOT  (iCloud 同步范围外)"
@@ -238,7 +238,7 @@ DMG_OUT="$DIST_PATH/$DMG_NAME"
 # -format UDZO  zlib 压缩，体积最小、兼容性最好（只读分发用这个就够）
 # -ov           覆盖同名旧文件
 hdiutil create \
-  -volname "心动tool" \
+  -volname "审计九部小工具" \
   -srcfolder "$DMG_STAGE" \
   -format UDZO \
   -ov \

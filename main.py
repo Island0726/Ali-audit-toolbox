@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""心动tool — macOS 审计工具集"""
+"""审计九部小工具 — macOS 审计工具集"""
 from __future__ import annotations
 
 import sys
@@ -13,7 +13,7 @@ def main() -> None:
     install_excepthook()
 
     app = QApplication(sys.argv)
-    app.setApplicationName("心动tool")
+    app.setApplicationName("审计九部小工具")
     app.setStyle("Fusion")
 
     # 全局：禁用 QComboBox 的滚轮响应

@@ -70,7 +70,7 @@ class _ToolDef(TypedDict):
 
 
 class _SidebarFrame(QFrame):
-    """侧边栏外框（含顶部「心动tool」品牌字）
+    """侧边栏外框（含顶部「审计九部小工具」品牌字）
 
     底色用调色板 setPalette() + setAutoFillBackground(True)，不用 QSS 也不用自绘：
     - QSS 内联样式会级联到后代，把全局样式表里 #sidebar_list 的规则盖掉；
@@ -196,7 +196,7 @@ class MainWindow(QMainWindow):
 
     def __init__(self):
         super().__init__()
-        self.setWindowTitle("心动tool")
+        self.setWindowTitle("审计九部小工具")
         self.setMinimumSize(900, 600)
 
         self.setAcceptDrops(True)   # 主窗口接收拖放
@@ -278,7 +278,7 @@ class MainWindow(QMainWindow):
         sidebar_layout.setSpacing(0)
 
         # 品牌字：软件名放在侧边栏顶部，起到「标题」作用
-        brand = QLabel("心动tool")
+        brand = QLabel("审计九部小工具")
         brand.setObjectName("sidebar_brand")
         brand.setFixedHeight(56)
         brand.setAlignment(Qt.AlignVCenter | Qt.AlignLeft)
@@ -419,7 +419,7 @@ class MainWindow(QMainWindow):
         """给侧边栏外框（品牌字那一块）刷上石墨黑底色。
 
         为什么需要单独处理：全局样式表只写了 #sidebar_list 的底色，
-        而侧边栏顶部「心动tool」品牌字所在的框架是 QFrame#sidebar，
+        而侧边栏顶部「审计九部小工具」品牌字所在的框架是 QFrame#sidebar，
         样式表里没有它的规则。若不管它，这块会继承应用底色
         （亮色主题下是浅灰 #f6f6f7），而品牌字是白字——
         白字压在浅灰底上，等于看不见。

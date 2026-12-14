@@ -16,7 +16,7 @@ from pathlib import Path
 
 def default_log_path() -> Path:
     """日志路径：macOS 放 ~/Library/Logs，其他平台放家目录下同名目录"""
-    return Path.home() / "Library" / "Logs" / "心动tool" / "error.log"
+    return Path.home() / "Library" / "Logs" / "审计九部小工具" / "error.log"
 
 
 def write_error_log(exc_type, exc_value, exc_tb, log_path: Path | None = None) -> Path:

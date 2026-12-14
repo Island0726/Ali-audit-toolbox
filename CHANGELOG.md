@@ -5,6 +5,58 @@
 
 ---
 
+## 2026-12-15 项目改名：「心动tool」→「审计九部小工具」
+
+**改动内容**：
+
+### ① 用户可见的名称
+
+| 位置 | 改前 | 改后 |
+|---|---|---|
+| 主窗口标题 | 心动tool | 审计九部小工具 |
+| 侧边栏顶部品牌字 | 心动tool | 审计九部小工具 |
+| QApplication 应用名 | 心动tool | 审计九部小工具 |
+| macOS App 显示名（访达/程序坞） | 心动tool | 审计九部小工具 |
+| macOS 安装包（DMG） | 心动tool-<版本>-macOS-arm64.dmg | 审计九部小工具-<版本>-macOS-arm64.dmg |
+| macOS 分发包（zip） | 心动tool-<版本>-macOS-arm64.app.zip | 审计九部小工具-<版本>-macOS-arm64.app.zip |
+| Windows 安装程序 | 心动tool | 审计九部小工具 |
+
+### ② 错误日志目录
+
+- `core/error_handler.py` 的日志路径从 `~/Library/Logs/心动tool/error.log`
+  改为 `~/Library/Logs/审计九部小工具/error.log`。
+- 改名后旧目录下的旧日志仍会保留（不会自动删），需要时手工清理。
+
+### ③ 构建脚本与配置
+
+- `scripts/build_mac.sh`：`APP_NAME` / `DMG_NAME` / `ZIP_NAME` / DMG 卷名全部改名
+- `xindongtool.spec`、`xindongtool_onefile.spec`：`name` 与 `CFBundleDisplayName` 改名
+- `installer.nsi`：`APP_NAME` 改名，**保持 UTF-8 带 BOM**（Windows 中文不乱码）
+- `Makefile`、`start_mac.sh`：注释与提示文案改名
+
+### ④ 文档
+
+- `AGENTS.md`、`docs/交接文档.md`、`docs/账龄分析使用说明.md`、`docs/mac安装说明.md` 改名
+- **保留旧名的文档**（历史记录，反映当时的项目状态，不篡改）：
+  `docs/审计应对措施.md`、`docs/审计报告-全项目.md`、`docs/审计报告-逐条分析.md`、
+  `docs/archive/项目开发历史.md`、`CHANGELOG.md` 旧条目
+
+### ⑤ 新增防回归测试
+
+- `tests/test_app_name.py`（7 个）：锁定各处名称一致性——
+  应用名、窗口标题、侧边栏品牌字、日志目录、App 显示名、
+  打包产物名，并检查源码与构建脚本里不残留旧名称
+
+**备份路径**：`backups/改名审计九部小工具前`（20261215_050232）
+
+**验证**：
+- `pytest tests/ -q`：全量通过（新增 7 个名称一致性测试）
+- `ruff check .`：All checks passed；`mypy main.py core ui`：Success
+- `installer.nsi` 编码复核：文件头仍为 UTF-8 BOM（`EF BB BF`）
+- 界面冒烟：主窗口标题与侧边栏品牌字均显示新名称
+
+---
+
 ## 2026-12-14 界面改版 Task 5：8 个工具的分组框改为卡片
 
 **改动内容**：
