@@ -228,6 +228,18 @@ class TBDMainWidget(QWidget):
     # ------------------------------------------------------------------
     # 配比表记忆
     # ------------------------------------------------------------------
+    def _display_path(self, kind, rec) -> str:
+        """决定输入框里显示哪个路径。
+
+        优先显示用户上传的**原文件路径**——这是用户认得出的那个路径，
+        不会因为程序复制了带时间戳的副本而“路径变到别处”。
+        老版本记忆里没有原路径，就退回显示副本路径。
+        """
+        src_path = rec.get("src_path", "")
+        if src_path:
+            return src_path
+        return rec.get("saved_path", "")
+
     def _restore_remembered(self):
         for kind in ("acct", "index"):
             rec = get_remembered(kind)
@@ -235,8 +247,9 @@ class TBDMainWidget(QWidget):
             if rec:
                 self.use_last[kind].setChecked(True)
                 self.remembered_path[kind] = rec["saved_path"]
-                edit.setText(rec["saved_path"])
-                label.setText(f"上次：{rec['file_name']}（{rec['upload_time']}）")
+                edit.setText(self._display_path(kind, rec))
+                # 小字里说明：沿用的是内存档副本，原文件在哪个位置
+                label.setText(f"沿用：{rec['file_name']}（{rec['upload_time']}）")
             else:
                 label.setText("")
 
@@ -244,6 +257,7 @@ class TBDMainWidget(QWidget):
         self.use_last[kind].setChecked(False)
         self.uploaded_path[kind] = str(source_path) if source_path else rec["saved_path"]
         edit, _, label = self.upload_edit[kind]
+        # 刚上传完，原文件就是用户选的那个，直接显示原路径
         edit.setText(self.uploaded_path[kind])
         label.setText(f"已选：{rec['file_name']}（{rec['upload_time']}）")
 
@@ -253,7 +267,9 @@ class TBDMainWidget(QWidget):
             rec = get_remembered(kind)
             if rec:
                 self.remembered_path[kind] = rec["saved_path"]
-                edit.setText(rec["saved_path"])
+                # 输入框显示原文件路径（不是记忆副本的带时间戳路径）
+                edit.setText(self._display_path(kind, rec))
+                # 小字里说清楚：用的是存档副本，改了原文件需要重新上传
                 label.setText(f"沿用：{rec['file_name']}（{rec['upload_time']}）")
             else:
                 self.use_last[kind].setChecked(False)
