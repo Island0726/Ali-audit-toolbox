@@ -81,6 +81,7 @@
 │   └── _worker_base.py      # 后台线程工作基类（各工具共用）
 ├── tests/                   # pytest 测试，按引擎/工具分文件
 ├── scripts/backup.sh        # 备份脚本（改动前运行，生成 backups/ 快照）
+├── scripts/bump_version.py  # 版本号升级脚本（三处同步，提交前必须跑）
 ├── scripts/build_mac.sh     # macOS 一键打包（含 macOS 14 部署目标降级 + 签名）
 ├── docs/                    # 文档目录，索引见 docs/README.md
 │   ├── README.md            # 文档索引：哪些有效、哪些已归档
@@ -168,12 +169,74 @@ make build-mac
 2. **测试**：引擎改动必须同步更新/新增测试，提交前运行 `make test` 确保全绿。
 3. **质量检查**：提交前运行 `make lint` 与 `make typecheck`，消除新增告警（不强制整改历史遗留告警）。
 4. **备份与日志**：每次改动**必须**先备份再记入 `CHANGELOG.md`（不再是可选步骤），见上方「更改日志与备份」章节。
-5. **不要提交**：`.venv*`、`build/`、`dist/`、`__pycache__/`、缓存目录等（已配置 `.gitignore`）。
-6. **Windows 兼容**：
+5. **版本号升级**：**每次提交 git 前必须先升级版本号**（见下方「版本号管理」章节）。
+6. **不要提交**：`.venv*`、`build/`、`dist/`、`__pycache__/`、缓存目录等（已配置 `.gitignore`）。
+7. **Windows 兼容**：
    - 打包脚本（`.bat`、`.nsi`、`.spec` 中路径）保持 **ASCII**，避免 Windows 控制台/批处理中文乱码；界面中文正常保留在 Python 代码中。
    - `installer.nsi` 必须保持 **UTF-8 带 BOM**，否则中文乱码。
    - 文件路径/目录名不要依赖大小写敏感（Windows 不区分）。
-7. **跨平台路径**：使用 `os.path` / `pathlib` 处理路径，不要硬编码 `/` 或 `\` 分隔符。
+8. **跨平台路径**：使用 `os.path` / `pathlib` 处理路径，不要硬编码 `/` 或 `\` 分隔符。
+
+## 版本号管理
+
+### 铁律：每次提交 git 前必须先升级版本号
+
+版本号升级是**提交的前置步骤**，与备份、CHANGELOG 并列。
+
+### 版本号唯一真源：`core/VERSION`
+
+但项目里还有两处**手工硬编码**的副本，改版本时必须一起改：
+`core/version.py` 的 `FALLBACK_VERSION`、`installer.nsi` 的 `!define APP_VERSION`。
+
+**不要手工改这三个地方**，用脚本一次改齐（脚本会同步改这三处，并保持 NSIS 的 UTF-8 BOM）：
+
+```bash
+# 升修订号（日常提交用这个）：1.0.1 → 1.0.2
+python3 scripts/bump_version.py
+
+# 升次版本号（加了新功能）：1.0.1 → 1.1.0
+python3 scripts/bump_version.py --minor
+
+# 升主版本号（大改，有 breaking change）：1.0.1 → 2.0.0
+python3 scripts/bump_version.py --major
+
+# 先预览会改成什么（不落盘）
+python3 scripts/bump_version.py --dry-run
+```
+
+### 升级级别怎么选
+
+| 级别 | 什么时候用 | 例子 |
+|---|---|---|
+| 修订号（patch，默认） | 修 bug、改界面文案、小调整 | 修一个显示 bug → 1.0.2 |
+| 次版本号（minor） | 加了新功能、新工具 | 新增「账龄分析」→ 1.1.0 |
+| 主版本号（major） | 大改，输出格式/用法有 breaking change | 拆分产出格式整体重做 → 2.0.0 |
+
+### 提交时的完整顺序
+
+```bash
+# 1. 备份
+bash scripts/backup.sh [版本名]
+
+# 2. 改代码、跑测试
+make test && make lint && make typecheck
+
+# 3. 升级版本号
+python3 scripts/bump_version.py
+
+# 4. 写 CHANGELOG（顶部追加，注明新版本号）
+
+# 5. 提交 + 打标签
+git add -A && git commit -m "feat(xxx): 说明（v1.0.2）"
+git tag -a v1.0.2 -m "v1.0.2 说明"
+git push origin main --follow-tags
+```
+
+### 防漏机制
+
+`tests/test_version_bump.py` 会检查三处版本号是否一致、格式是否规范、脚本能否正确升级。
+**提交前跑 `make test`，如果版本号没改，这个测试会失败并提醒你。**
+
 
 ## 数据与安全注意事项
 

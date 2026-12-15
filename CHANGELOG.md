@@ -73,7 +73,63 @@
 
 ---
 
-## 2026-12-15 配比表「沿用上次」改为显示原文件路径
+## 2026-12-15 v1.0.2 建立版本号升级机制（提交前必须升版本号）
+
+**背景**：用户要求「以后每次提交 git，版本号都要替换升级」。排查后发现项目里
+版本号散在三处，其中**两处是手工硬编码的副本**，以前改版本要手工改三处，
+漏一处就会出现「界面显示 1.0.2、安装包还是 1.0.1」或 Windows 与 macOS 版本不一致。
+
+**改动内容**：
+
+### ① 新增版本号升级脚本 `scripts/bump_version.py`
+
+一次改齐三处，并保持 `installer.nsi` 的 UTF-8 BOM：
+
+```bash
+python3 scripts/bump_version.py            # 升修订号（1.0.1 → 1.0.2）
+python3 scripts/bump_version.py --minor    # 升次版本号（1.0.1 → 1.1.0）
+python3 scripts/bump_version.py --major    # 升主版本号（1.0.1 → 2.0.0）
+python3 scripts/bump_version.py --dry-run  # 只预览不落盘
+```
+
+三处位置：
+- `core/VERSION` —— **唯一真源**（界面显示、两个 spec 都从这里读）
+- `core/version.py` 的 `FALLBACK_VERSION` —— 读不到 VERSION 文件时的回退值
+- `installer.nsi` 的 `!define APP_VERSION` —— Windows 安装包版本
+
+### ② Makefile 快捷命令
+
+- `make bump`（升修订号，**提交前的标准动作**）、`make bump-minor`、`make bump-major`
+- `make help` 里补充了说明
+
+### ③ AGENTS.md 新增「版本号管理」章节
+
+- 明确铁律：**每次提交 git 前必须先升级版本号**（与备份、CHANGELOG 并列）
+- 写清升级级别怎么选：修 bug → 修订号；加功能 → 次版本号；大改/breaking → 主版本号
+- 给出完整的提交顺序（备份 → 测试 → 升版本 → 写 CHANGELOG → 提交 + 打 tag + 推送）
+
+### ④ 防漏测试 `tests/test_version_bump.py`（10 个）
+
+- 版本号格式规范（三段式、单行）
+- **三处版本号必须一致**（不一致就报错）
+- 两个 spec 必须从 `core/VERSION` 读版本，不得硬编码
+- 脚本行为：dry-run 不落盘、升修订/次/主版本都正确同步三处
+- **变异检验**：故意把 NSIS 版本改歪后，测试立即失败，确认有鉴别力
+
+### ⑤ 本次已升到 v1.0.2
+
+`1.0.1` → `1.0.2`（修订号），三处已同步。
+
+**备份路径**：`backups/版本号升级机制前`（20261215_111904）
+
+**验证**：
+- `pytest tests/ -q`：**540 passed**（原 530 + 新增 10）
+- `ruff check .`：All checks passed；`mypy main.py core ui`：Success
+- 实跑升级脚本：1.0.1 → 1.0.2，三处核对一致，`installer.nsi` BOM 保留完好
+- 变异检验：故意把 NSIS 版本改成 1.0.0 后 `test_nsis_version_matches` 立即失败
+
+---
+
 
 **问题现象**：勾选「沿用上次」后，配比表输入框里显示的是
 `/Users/xxx/.tbd_tagger/科目代码汇总表/xxx_20261215_075723.xlsx`——
