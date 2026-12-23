@@ -104,10 +104,25 @@ def build_tax_fee_report(df: pd.DataFrame) -> pd.DataFrame:
         else:
             df_四费[field] = df_四费[field].fillna("")
 
+    # 「专账段描述」是透视表的列维度之一，但合并汇总的数据不一定带这列
+    # （用户自备的历次文件可能只有部分列）。缺列时补一个空列，
+    # 不补的话 pivot_table 会直接抛 KeyError: '专账段描述'。
+    if "专账段描述" not in df_四费.columns:
+        df_四费["专账段描述"] = ""
+    else:
+        df_四费["专账段描述"] = df_四费["专账段描述"].fillna("")
+
+    # 金额列转成数值型：合并引擎读 CSV 时用的是 dtype=str，
+    # 金额列会是字符串；pandas 3.x 透视时字符串列与 fill_value=0 冲突会报错。
+    amount_col = "本币发生净额(借-贷)"
+    if amount_col not in df_四费.columns:
+        df_四费[amount_col] = 0
+    df_四费[amount_col] = pd.to_numeric(df_四费[amount_col], errors="coerce").fillna(0)
+
     # 透视表：行=7字段，列=报表科目(旧名"打标")×专账段描述，值=本币发生净额
     tag_col = "报表科目" if "报表科目" in df.columns else "打标"
     pivot = df_四费.pivot_table(
-        values="本币发生净额(借-贷)",
+        values=amount_col,
         index=TAX_FEE_ROW_FIELDS,
         columns=[tag_col, "专账段描述"],
         aggfunc="sum",

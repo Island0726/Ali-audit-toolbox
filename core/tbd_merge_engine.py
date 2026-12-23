@@ -7,6 +7,10 @@
 4. 合并生成汇总 TBD（支持保存为 Excel 或 CSV）
 
 注意：输入文件已打过标，本引擎不涉及科目代码匹配。
+
+列名兼容：打标结果的「打标」列已改名为「报表科目」。
+合并时会把旧列名「打标」统一改成「报表科目」，并且表头一致性检查
+把两者当作同一列（否则新旧版本文件混着合并会误报“列不一致”）。
 """
 from __future__ import annotations
 
@@ -21,7 +25,19 @@ from core.utils import detect_tbd_header_row
 # 单据编号候选列（按优先级）
 DOC_NO_CANDIDATES = ["单据编号", "凭证编号", "单据号", "凭证号", "日记帐行号"]
 
+# 同一含义的列名别名：旧名 → 新名。
+# 打标结果的「打标」列已改名为「报表科目」，合并时统一用新名。
+COLUMN_ALIASES = {"打标": "报表科目"}
+
 EXCEL_EXTS = {".xlsx", ".xlsm", ".xls", ".xltx"}
+
+
+def normalize_columns(cols: list[str]) -> list[str]:
+    """把列名里的旧别名换成新名（用于表头比对与合并后的列名统一）。
+
+    例：["打标", "公司代码"] → ["报表科目", "公司代码"]
+    """
+    return [COLUMN_ALIASES.get(c, c) for c in cols]
 
 
 def read_tbd_file(file_path: str) -> pd.DataFrame:
@@ -89,14 +105,20 @@ class TBDMergeEngine:
 
             cols = [str(c).strip() for c in df.columns]
             df.columns = cols
+            # 旧列名统一改成新名（「打标」→「报表科目」），
+            # 这样新旧版本文件混着合并时，列名能对齐、也不会误报“列不一致”
+            normalized = normalize_columns(cols)
+            if normalized != cols:
+                df.columns = normalized
+                log(f"[ℹ️] {fname} 列名已统一：{cols} → {normalized}")
             dfs.append(df)
             file_cols.append(fname)
 
             if reference_cols is None:
-                reference_cols = cols
-            elif set(cols) != set(reference_cols):
-                missing = set(reference_cols) - set(cols)
-                extra = set(cols) - set(reference_cols)
+                reference_cols = normalized
+            elif set(normalized) != set(reference_cols):
+                missing = set(reference_cols) - set(normalized)
+                extra = set(normalized) - set(reference_cols)
                 detail = f"列不一致: 缺 {sorted(missing)} / 多 {sorted(extra)}"
                 result.issues.append(MergeIssue(fname, "header", detail))
                 log(f"[⚠️] {fname} 表头不一致: {detail}")

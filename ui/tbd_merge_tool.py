@@ -1,6 +1,6 @@
 """TBD合并汇总 — UI 组件
 
-功能：上传历次 TBD（已打标，支持 xlsx/csv）→ 检查表头/单据编号重复
+功能：上传历次 TBD（已完成打标，支持 xlsx/csv）→ 检查表头/单据编号重复
      → 合并汇总 → 保存为 Excel 或 CSV
 """
 from __future__ import annotations
@@ -72,7 +72,7 @@ class TBDMergeTool(QWidget):
         layout.setSpacing(8)
 
         # ── ① TBD 文件 ──
-        file_box = make_card("① 历次 TBD 文件（已打标，支持 xlsx / csv）")
+        file_box = make_card("① 历次 TBD 文件（已完成打标，支持 xlsx / csv）")
         file_layout = QVBoxLayout(file_box)
         btn_row = QHBoxLayout()
         self.btn_add = QPushButton("➕ 添加 TBD 文件")
@@ -244,10 +244,18 @@ class TBDMergeTool(QWidget):
             return
 
         df = self._result.merged_df
-        # 校验必需列：打标、BS/PL、本币发生净额(借-贷)
-        missing = [c for c in ("打标", "BS/PL", "本币发生净额(借-贷)") if c not in df.columns]
-        if missing:
-            QMessageBox.warning(self, "提示", f"汇总数据缺少必需列 {missing}，无法生成税务四费表\n（请确认 TBD 文件已打标）")
+        # 校验必需列：报表科目（旧名「打标」）、BS/PL、本币发生净额(借-贷)
+        # 打标结果现在只有「报表科目」列，旧文件里是「打标」，两个都认
+        tag_col = None
+        for cand in ("报表科目", "打标"):
+            if cand in df.columns:
+                tag_col = cand
+                break
+        required = [c for c in (tag_col, "BS/PL", "本币发生净额(借-贷)") if c]
+        missing = [c for c in required if c not in df.columns]
+        if missing or not tag_col:
+            missing = missing + (["报表科目"] if not tag_col else [])
+            QMessageBox.warning(self, "提示", f"汇总数据缺少必需列 {missing}，无法生成税务四费表\n（请确认 TBD 文件已完成打标，需含「报表科目」列）")
             return
 
         path, _ = QFileDialog.getSaveFileName(
@@ -261,7 +269,7 @@ class TBDMergeTool(QWidget):
             from core.tbd_tagger import build_tax_fee_report, save_tax_fee_report
             pivot = build_tax_fee_report(df)
             if pivot.empty:
-                QMessageBox.warning(self, "提示", "筛选后无数据（无 BS/PL=PL 且打标∈四费的行）")
+                QMessageBox.warning(self, "提示", "筛选后无数据（无 BS/PL=PL 且 报表科目∈四费的行）")
                 return
             save_tax_fee_report(pivot, path, log=self._append_log)
             self._append_log(f"[✅] 税务四费表已保存: {path}")
