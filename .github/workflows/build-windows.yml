@@ -29,21 +29,29 @@ jobs:
       - name: Build EXE (onefile)
         run: pyinstaller xindongtool_onefile.spec --noconfirm
 
+      - name: Rename EXE with version (产物文件名带版本号，便于下载后区分版本)
+        shell: bash
+        run: |
+          # spec 里的 name="XindongTool" 是程序内部名，还关联着安装目录与 NSIS 配置，不能改；
+          # 这里只把**生成的文件**重命名成 AliTool-{版本}-windows.exe。
+          # 用户下载后直接就能看出是哪个版本，不用再开程序确认。
+          mv "dist/XindongTool.exe" "dist/AliTool-${{ steps.ver.outputs.version }}-windows.exe"
+
       - name: Smoke test (exe can be launched headless)
         shell: bash
         run: |
           # 让 exe 快速启动失败即视为构建成功（GUI 程序无 CLI 参数，只验证文件完整可执行）
-          test -s dist/XindongTool.exe
+          test -s "dist/AliTool-${{ steps.ver.outputs.version }}-windows.exe"
 
       - name: Upload artifact (每次构建都可下载)
         uses: actions/upload-artifact@v4
         with:
-          name: XindongTool-${{ steps.ver.outputs.version }}-windows
-          path: dist/XindongTool.exe
+          name: AliTool-${{ steps.ver.outputs.version }}-windows
+          path: dist/AliTool-${{ steps.ver.outputs.version }}-windows.exe
 
       - name: Attach EXE to GitHub Release (仅打标签时)
         if: startsWith(github.ref, 'refs/tags/v')
         uses: softprops/action-gh-release@v2
         with:
-          files: dist/XindongTool.exe
+          files: dist/AliTool-${{ steps.ver.outputs.version }}-windows.exe
           generate_release_notes: true

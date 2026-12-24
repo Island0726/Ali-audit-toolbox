@@ -73,7 +73,38 @@
 
 ---
 
-## 2026-12-24 v1.1.0 新增「阿里报表合并」工具
+## 2026-12-24 v1.1.1 Windows CI 产物改名为 AliTool-{版本}-windows.exe
+
+**需求**：用户希望 git 生成的 Windows exe 文件名带版本号，方便下载后区分版本。
+
+**改动**：`.github/workflows/build-windows.yml`
+
+- 构建后新增一步重命名：`dist/XindongTool.exe` → `dist/AliTool-{版本}-windows.exe`
+- 冒烟测试、artifact 上传路径、Release 附件路径同步改为新文件名
+- artifact 名称也由 `XindongTool-{版本}-windows` 改为 `AliTool-{版本}-windows`
+
+**为什么只重命名产物、不改 spec 的内部名**：
+spec 里的 `name="XindongTool"` 还关联着安装目录（`XindongTool`）、
+NSIS 的 `APP_EXE`、运行时临时目录（`XindongTool_Temp`）。
+改那串会牵连多处配置，而用户要的只是**下载到的文件名**，
+所以只在 CI 里重命名产物，内部名保持不变。
+
+**不受影响的**：
+- 本地 Windows 打包（`build.bat`）产物仍是 `dist\XindongTool.exe`
+- NSIS 安装后的程序名仍是 `XindongTool.exe`
+
+**文档**：`docs/交接文档.md` 补充「本地打包 vs CI 打包」两种产物的区别。
+
+**备份路径**：`backups/Windows产物改名前`（20261224_170101）
+
+**验证**：
+- YAML 语法校验通过（9 个步骤，新增重命名步骤已插入正确位置）
+- 用临时目录实测 `mv` + `test -s` 的重命名与冒烟逻辑，生成 `AliTool-1.1.0-windows.exe`
+- `pytest tests/ -q`：584 passed（本次只改 CI 配置与文档，未动业务代码）
+- `ruff check .`：All checks passed；`mypy main.py core ui`：Success
+
+---
+
 
 **需求来源**：用户需要把一个目录下各 OU（公司）的财务报表合并成一张总表。
 
