@@ -383,3 +383,150 @@ class TestClientFormat:
         assert "HEBING-研发费用" in sheets
         df = pd.read_excel(out, sheet_name="HEBING-销售费用", header=None)
         assert df.iloc[11, 3] == pytest.approx(10), "明细合并数 5+5"
+
+
+def _make_fee_source(tmp_path: Path) -> Path:
+    """造一个含费用表明细与汇总行的双 OU 源目录。
+
+    A01: 管理费用汇总=100（员工薪酬 60 + 差旅 40），销售费用汇总=50
+    B02: 管理费用汇总=200（员工薪酬 150 + 差旅 50），销售费用汇总=70
+         （B02 多一个明细「招聘」= 10，用于验证并集）
+    研发费用无汇总数（与原表一致）。
+    """
+    src = tmp_path / "src"
+    src.mkdir()
+    for ou, mgmt, sale, salary in (("A01", 100, 50, 60), ("B02", 200, 70, 150)):
+        path = src / f"{ou}-202611.xlsx"
+        # BS 最小占位（merge 需要）
+        bs = pd.DataFrame(index=range(12), columns=range(3))
+        bs.iloc[8, 1] = "期末余额"
+        bs.iloc[8, 2] = "年初余额"
+        bs.iloc[11, 0] = "货币资金"
+        bs.iloc[11, 1] = "1"
+        bs.iloc[11, 2] = "1"
+        with pd.ExcelWriter(path, engine="openpyxl") as writer:
+            bs.to_excel(writer, sheet_name=f"{ou}-BS", index=False, header=False)
+
+        make_simple_report(path, ou, "-PL", [("营业收入", "1000")], "本年累计数")
+        # 管理费用：汇总 + 员工薪酬 + 差旅（+ B02 额外招聘）
+        if ou == "A01":
+            # 故意把「员工薪酬」留空：复现「某 OU 该明细为空」的 NaN 污染场景
+            mgmt_rows = [("管理费用汇总", str(mgmt)),
+                         ("员工薪酬", ""),
+                         ("差旅", str(mgmt))]
+        else:
+            mgmt_rows = [("管理费用汇总", str(mgmt)),
+                         ("员工薪酬", str(salary - 10)),
+                         ("差旅", "50"),
+                         ("招聘", "10")]
+        make_simple_report(path, ou, "-管理费用", mgmt_rows, "本年累计数")
+        make_simple_report(path, ou, "-销售费用", [("销售费用汇总", str(sale)),
+                                                  ("员工薪酬", str(sale))], "本年累计数")
+        make_simple_report(path, ou, "-研发费用", [("员工薪酬", "8")], "本年累计数")
+    return src
+
+
+class TestOUMergeProcess:
+    """PL 与三张费用表要「保留合并过程」：E 列起是各 OU 的数据
+
+    列布局：
+      A = 报表项目/明细项目
+      B = 上月数（留空隐藏）
+      C = 本月数（留空隐藏）
+      D = 本年累计数（合并数 = 各 OU 之和）
+      E 起 = 各 OU 的「本年累计数」（表头行 = OU 编号）
+    """
+
+    def test_pl_has_ou_columns_starting_e(self, tmp_path):
+        """{ou}-PL：E 列起是各 OU 的数值，表头行为 OU 编号"""
+        src = _make_fee_source(tmp_path)
+        out = tmp_path / "out.xlsx"
+        merge_reports(src, out, "HEBING")
+
+        df = pd.read_excel(out, sheet_name="HEBING-PL", header=None)
+        assert df.shape[1] >= 6, "PL 应有 A-E 列以上（含各 OU 列）"
+        header = [str(x) for x in df.iloc[8].tolist()]
+        assert header[0:4] == ["nan", "上月数", "本月数", "本年累计数"] or None in df.iloc[8].tolist()[:1]
+        assert "A01" in header, f"E 列起的表头应为 OU 编号，实际 {header}"
+        assert "B02" in header
+        # 各 OU 的营业收入应分别为 1000
+        row = [i for i in range(11, len(df)) if str(df.iloc[i, 0]).strip() == "营业收入"][0]
+        a01_col = header.index("A01")
+        b02_col = header.index("B02")
+        assert df.iloc[row, a01_col] == pytest.approx(1000)
+        assert df.iloc[row, b02_col] == pytest.approx(1000)
+        assert df.iloc[row, 3] == pytest.approx(2000), "D 列 = 合并数"
+
+    def test_fee_detail_values_present(self, tmp_path):
+        """{ou}-管理费用：明细行（含跨 OU 的 NaN）必须填上合并数，不能被 NaN 污染"""
+        src = _make_fee_source(tmp_path)
+        out = tmp_path / "out.xlsx"
+        merge_reports(src, out, "HEBING")
+
+        df = pd.read_excel(out, sheet_name="HEBING-管理费用", header=None)
+        rows = {str(df.iloc[i, 0]).strip(): i for i in range(11, len(df))}
+        assert "员工薪酬" in rows and "差旅" in rows
+        salary_row = rows["员工薪酬"]
+        # A01 该格为空、B02=140 → 合计数应为 140（不能被空值 NaN 污染）
+        assert df.iloc[salary_row, 3] == pytest.approx(140), "员工薪酬明细合并数"
+        travel_row = rows["差旅"]
+        # A01=100, B02=50 → 150
+        assert df.iloc[travel_row, 3] == pytest.approx(150)
+
+    def test_fee_union_items(self, tmp_path):
+        """明细项目按并集：B02 独有的「招聘」应出现"""
+        src = _make_fee_source(tmp_path)
+        out = tmp_path / "out.xlsx"
+        merge_reports(src, out, "HEBING")
+
+        df = pd.read_excel(out, sheet_name="HEBING-管理费用", header=None)
+        names = [str(df.iloc[i, 0]).strip() for i in range(11, len(df))]
+        assert "招聘" in names, "明细项目取并集"
+
+    def test_fee_has_ou_columns(self, tmp_path):
+        """{ou}-管理费用：E 列起是各 OU 的数据，表头为 OU 编号"""
+        src = _make_fee_source(tmp_path)
+        out = tmp_path / "out.xlsx"
+        merge_reports(src, out, "HEBING")
+
+        df = pd.read_excel(out, sheet_name="HEBING-管理费用", header=None)
+        header = [str(x) for x in df.iloc[8].tolist()]
+        assert "A01" in header and "B02" in header
+        # 汇总行的各 OU 值
+        row = [i for i in range(11, len(df)) if str(df.iloc[i, 0]).strip() == "管理费用汇总"][0]
+        assert df.iloc[row, header.index("A01")] == pytest.approx(100)
+        assert df.iloc[row, header.index("B02")] == pytest.approx(200)
+
+    def test_detail_sum_equals_summary_row(self, tmp_path):
+        """明细合计应等于汇总行（管理费用/销售费用有汇总数）"""
+        src = _make_fee_source(tmp_path)
+        out = tmp_path / "out.xlsx"
+        merge_reports(src, out, "HEBING")
+
+        for sheet, summary_name in (("HEBING-管理费用", "管理费用汇总"),
+                                     ("HEBING-销售费用", "销售费用汇总")):
+            df = pd.read_excel(out, sheet_name=sheet, header=None)
+            rows = {str(df.iloc[i, 0]).strip(): i for i in range(11, len(df))}
+            assert summary_name in rows, f"{sheet} 应有汇总行"
+            total = float(df.iloc[rows[summary_name], 3])
+            detail_sum = sum(
+                float(df.iloc[i, 3]) for i in range(11, len(df))
+                if str(df.iloc[i, 0]).strip() != summary_name
+                and pd.notna(df.iloc[i, 3])
+            )
+            assert abs(detail_sum - total) < 0.01, (
+                f"{sheet} 明细合计 {detail_sum} 应等于汇总 {total}"
+            )
+
+    def test_bc_columns_still_hidden_with_ou_columns(self, tmp_path):
+        """加了 OU 列后，B/C 仍要隐藏；OU 列不能隐藏"""
+        from openpyxl import load_workbook
+        src = _make_fee_source(tmp_path)
+        out = tmp_path / "out.xlsx"
+        merge_reports(src, out, "HEBING")
+
+        wb = load_workbook(out)
+        ws = wb["HEBING-管理费用"]
+        assert ws.column_dimensions["B"].hidden
+        assert ws.column_dimensions["C"].hidden
+        assert not ws.column_dimensions["E"].hidden, "E 列（OU 数据）不应隐藏"

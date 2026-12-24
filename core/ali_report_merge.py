@@ -269,8 +269,20 @@ def _union_order(per_ou_list: list[dict[str, pd.DataFrame]], ou_list: list[str])
 
 
 def _value_maps(per_ou: dict[str, pd.DataFrame]) -> dict[str, dict[str, float | None]]:
-    """把 {ou: 两列DataFrame} 转成 {ou: {报表项目: 数值}}，便于逐项目取数"""
-    return {ou: dict(zip(df["报表项目"], df["数值"])) for ou, df in per_ou.items()}
+    """把 {ou: 两列DataFrame} 转成 {ou: {报表项目: 数值}}，便于逐项目取数。
+
+    重点：把空值（NaN）统一归一成 None。
+    如果不归一，NaN 在 `_total_for` 里会被当成“有值”参与累加
+    （`nan is not None` 为 True），把整行合并数污染成 NaN——
+    导致明细行全为空的 bug（实测真实数据里就会出现：CP9 管理费用明细全空）。
+    """
+    out: dict[str, dict[str, float | None]] = {}
+    for ou, df in per_ou.items():
+        m: dict[str, float | None] = {}
+        for name, v in zip(df["报表项目"], df["数值"]):
+            m[name] = None if v is None or pd.isna(v) else float(v)
+        out[ou] = m
+    return out
 
 
 def _total_for(name: str, maps: dict[str, dict[str, float | None]]) -> float | None:
@@ -282,8 +294,10 @@ def _total_for(name: str, maps: dict[str, dict[str, float | None]]) -> float | N
     total = None
     for m in maps.values():
         v = m.get(name)
-        if v is not None:
-            total = v if total is None else total + v
+        # 防御性判断：NaN 也会被视为空值（避免把整行合并数污染成 NaN）
+        if v is None or pd.isna(v):
+            continue
+        total = v if total is None else total + v
     return total
 
 
@@ -323,21 +337,60 @@ def build_client_bs(company: str, period: str,
     return grid
 
 
+def _check_fee_summary(sheet_name: str, order: list[str],
+                       per_ou: dict[str, pd.DataFrame]) -> str | None:
+    """校验「明细合计 = 费用汇总行」，不一致时返回警告文案。
+
+    管理费用、销售费用表有「××费用汇总」行，明细之和必须等于它；
+    研发费用表虽然也有「研发费用汇总」行，但**没有汇总数**（始终为空），
+    此时自动跳过校验。
+
+    没问题或无需校验时返回 None。
+    """
+    summary_names = [n for n in order if "汇总" in str(n)]
+    if not summary_names:
+        return None
+    summary_name = summary_names[0]
+    maps = _value_maps(per_ou)
+    summary_val = _total_for(summary_name, maps)
+    if summary_val is None:
+        return None  # 研发费用：没有汇总数，不校验
+
+    detail_sum = 0.0
+    has_detail = False
+    for n in order:
+        if n == summary_name:
+            continue
+        v = _total_for(n, maps)
+        if v is not None:
+            detail_sum += v
+            has_detail = True
+
+    if has_detail and abs(detail_sum - summary_val) > 0.01:
+        diff = detail_sum - summary_val
+        return (f"{sheet_name}：明细合计 {detail_sum:,.2f} 与「{summary_name}」"
+                f"{summary_val:,.2f} 不一致（差 {diff:,.2f}）")
+    return None
+
+
 def build_client_pl_fee(title: str, company: str, period: str,
                         value_header: str, per_ou: dict[str, pd.DataFrame],
                         ou_list: list[str], order: list[str]) -> pd.DataFrame:
     """构造客户格式的 PL / 费用表（{ou}-PL、{ou}-管理费用 等）。
 
-    结构与客户提供的报表一致：
+    结构与客户提供的报表一致，并保留合并过程（各 OU 明细）：
       第 1-3 行：标题 / PRCGAAP(CNY) / 本期
       第 6 行：币种：CNY
       第 7 行：公司={ou}（合并）
-      第 9 行（index 8）：列标题「上月数 / 本月数 / 本年累计数」
-      第 12 行（index 11）起：数据，B/C 列留空（写完会被隐藏），D 列 = 合并数
+      第 9 行（index 8）：列标题「上月数 / 本月数 / 本年累计数」+ 各 OU 编号
+        A=报表项目/明细项目  B=上月数（空隐）  C=本月数（空隐）
+        D=本年累计数（合并数）  E 起=各 OU 的「本年累计数」
+      第 12 行（index 11）起：数据
     """
     maps = _value_maps(per_ou)
+    n_cols = 4 + len(ou_list)
 
-    grid = pd.DataFrame(index=range(DATA_START + len(order)), columns=range(4))
+    grid = pd.DataFrame(index=range(DATA_START + len(order)), columns=range(n_cols))
     grid.iloc[0, 2] = title
     grid.iloc[1, 2] = "PRCGAAP(CNY)"
     grid.iloc[2, 2] = f"本期：{period}" if period else None
@@ -347,11 +400,19 @@ def build_client_pl_fee(title: str, company: str, period: str,
     grid.iloc[8, 1] = "上月数"
     grid.iloc[8, 2] = "本月数"
     grid.iloc[8, 3] = value_header
+    # E 列起：表头写各 OU 编号，数据写该 OU 的「本年累计数」
+    for k, ou in enumerate(ou_list):
+        grid.iloc[8, 4 + k] = ou
+
     for i, name in enumerate(order):
         grid.iloc[DATA_START + i, 0] = name
         v = _total_for(name, maps)
         if v is not None:
             grid.iloc[DATA_START + i, 3] = v
+        for k, ou in enumerate(ou_list):
+            v_ou = maps.get(ou, {}).get(name)
+            if v_ou is not None and not pd.isna(v_ou):
+                grid.iloc[DATA_START + i, 4 + k] = v_ou
     return grid
 
 
@@ -492,6 +553,8 @@ def merge_reports(folder, output_path, ou_name: str,
 
     sheets: dict[str, pd.DataFrame] = {}
     client_sheets: dict[str, pd.DataFrame] = {}
+    # 需要隐藏 B、C 列（上月数、本月数）的客户格式 sheet 名
+    hide_bc_sheets: set[str] = set()
 
     # ── BS 的 OU 对比表（保留）：便于逐家核对 ──
     bs_end = cross_data.get(("-BS", "期末余额"), {})
@@ -531,8 +594,15 @@ def merge_reports(folder, output_path, ou_name: str,
         name = f"{ou_safe}{suffix}"[:31]
         sheets[name] = df
         client_sheets[name] = df
+        hide_bc_sheets.add(name)
         stats.sheet_rows[name] = len(df)
         log(f"[完成] {name}：{len(df)} 行 × {len(df.columns)} 列")
+        # 费用表：校验「明细合计 = 汇总行」（研发费用没有汇总数，自动跳过）
+        if suffix != "-PL":
+            warn = _check_fee_summary(name, order, per_ou)
+            if warn:
+                stats.warnings.append(warn)
+                log(f"[警告] {warn}")
 
     # ── TB：各 OU 上下合并，套客户格式（1-4 行表头，数据从第 5 行开始）──
     if stop_event.is_set():
@@ -581,13 +651,13 @@ def merge_reports(folder, output_path, ou_name: str,
                 for name, df in client_sheets.items():
                     ws = writer.sheets[name[:31]]
                     ncols = df.shape[1]
-                    if ncols == 4:  # PL / 费用表（B=上月数、C=本月数）
+                    if name in hide_bc_sheets:
                         for col_letter in ("B", "C"):
                             ws.column_dimensions[col_letter].hidden = True
-                    # 数值列从 Excel 第 12 行（index 11）开始套千分位格式
+                    # 数值列从 Excel 第 12 行（index 11 → 行号 12）开始套千分位格式
                     for col_idx in range(1, ncols):
                         letter = get_column_letter(col_idx + 1)
-                        for row in range(DATA_START + 2, df.shape[0] + 1):
+                        for row in range(DATA_START + 1, df.shape[0] + 1):
                             ws[f"{letter}{row}"].number_format = "#,##0.00"
             tmp.replace(out)
         finally:
