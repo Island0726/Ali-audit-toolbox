@@ -45,6 +45,7 @@ from core.theme import (
 )
 from ui.aging_tool import AgingTool
 from ui.ali_journal_tool import AliCounterpartTool
+from ui.ali_report_merge_tool import AliReportMergeTool
 from ui.bankflow_tool import BankflowTool
 from ui.journal_tool import JournalTool
 from ui.link_tool import LinkTool
@@ -217,8 +218,8 @@ class MainWindow(QMainWindow):
              "desc": "合并历次 TBD 文件，汇总输出税务四费"},
             {"name": "凭证抽查", "icon": "", "widget": SampleTool,
              "desc": "按科目与金额特征抽样，导出抽查凭证清单"},
-            {"name": "多表汇总合并", "icon": "", "widget": None,
-             "desc": "将多张明细表汇总合并为一张（即将推出）"},
+            {"name": "阿里报表合并", "icon": "", "widget": AliReportMergeTool,
+             "desc": "把各 OU 的财务报表合并成一张总表"},
             {"name": "银行流水核对", "icon": "", "widget": BankflowTool,
              "desc": "银行流水与序时帐多级递进匹配"},
             {"name": "外部链接提取替换", "icon": "", "widget": LinkTool,
