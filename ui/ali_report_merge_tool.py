@@ -39,10 +39,11 @@ class _MergeBridge(QObject):
     done = Signal(object)
     failed = Signal(str)
 
-    def __init__(self, folder: Path, output_path: Path, parent=None):
+    def __init__(self, folder: Path, output_path: Path, ou_name: str, parent=None):
         super().__init__(parent)
         self._folder = folder
         self._output = output_path
+        self._ou_name = ou_name
         self._stop = threading.Event()
 
     def start(self):
@@ -60,7 +61,7 @@ class _MergeBridge(QObject):
                 self.log_line.emit(f"[进度 {pct}%] {msg}")
 
             stats = merge_reports(
-                self._folder, self._output,
+                self._folder, self._output, self._ou_name,
                 log=safe_log, progress=safe_progress, stop_event=self._stop,
             )
             self.done.emit(stats)
@@ -103,8 +104,16 @@ class AliReportMergeTool(QWidget):
         src_layout.addWidget(self.src_count)
         layout.addWidget(src_box)
 
-        # ② 输出路径与文件名（由用户决定）
-        out_box = make_card("② 输出文件（路径与命名由您决定）")
+        # ② 合并后 OU 编号（用户输入，用于 sheet 命名）
+        ou_box = make_card("② 合并后 OU 编号（{ou}，用于 sheet 命名）")
+        ou_layout = QVBoxLayout(ou_box)
+        self.ou_edit = QLineEdit()
+        self.ou_edit.setPlaceholderText("如：TT2合并（输出 sheet 会叫 TT2合并-BS、TT2合并-PL、TT2合并-TB 等）")
+        ou_layout.addWidget(self.ou_edit)
+        layout.addWidget(ou_box)
+
+        # ③ 输出路径与文件名（由用户决定）
+        out_box = make_card("③ 输出文件（路径与命名由您决定）")
         out_layout = QVBoxLayout(out_box)
         self.out_edit = QLineEdit()
         self.out_edit.setPlaceholderText("选择结果保存位置与文件名...")
@@ -117,8 +126,8 @@ class AliReportMergeTool(QWidget):
         out_layout.addLayout(row2)
         layout.addWidget(out_box)
 
-        # ③ 操作区
-        act_box = make_card("③ 开始合并")
+        # ④ 操作区
+        act_box = make_card("④ 开始合并")
         act_layout = QVBoxLayout(act_box)
         btn_row = QHBoxLayout()
         self.btn_run = QPushButton("▶ 开始合并")
@@ -166,9 +175,13 @@ class AliReportMergeTool(QWidget):
         if self._busy:
             return
         src = self.src_edit.text().strip()
+        ou_name = self.ou_edit.text().strip()
         out = self.out_edit.text().strip()
         if not src:
             QMessageBox.warning(self, "提示", "请先选择源数据文件夹")
+            return
+        if not ou_name:
+            QMessageBox.warning(self, "提示", "请先填写合并后 OU 编号（{ou}），用于 sheet 命名")
             return
         if not out:
             QMessageBox.warning(self, "提示", "请先选择输出路径与文件名")
@@ -178,9 +191,10 @@ class AliReportMergeTool(QWidget):
         self.log_text.clear()
         self.progress.setValue(0)
         self._append_log(f"[开始] 源目录：{src}")
+        self._append_log(f"[开始] 合并后 OU 编号：{ou_name}")
         self._append_log(f"[开始] 输出：{out}")
 
-        self._bridge = _MergeBridge(Path(src), Path(out), self)
+        self._bridge = _MergeBridge(Path(src), Path(out), ou_name, self)
         self._bridge.log_line.connect(self._append_log)
         self._bridge.done.connect(self._on_done)
         self._bridge.failed.connect(self._on_failed)

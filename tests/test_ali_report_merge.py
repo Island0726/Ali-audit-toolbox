@@ -159,14 +159,18 @@ class TestMergeReports:
                            [("营业收入", "200"), ("管理费用", "20")], "本年累计数")
 
         out = tmp_path / "out.xlsx"
-        merge_reports(src, out)
+        merge_reports(src, out, "HEBING")
 
-        result = pd.read_excel(out, sheet_name="PL-本年累计数")
-        assert set(result.columns) >= {"报表项目", "合计数", "A01", "B02"}
-        revenue = result[result["报表项目"] == "营业收入"].iloc[0]
-        assert revenue["A01"] == pytest.approx(100)
-        assert revenue["B02"] == pytest.approx(200)
-        assert revenue["合计数"] == pytest.approx(300), "合计数 = 各 OU 之和"
+        # PL 现在是客户格式：表头在 index 8（D 列=本年累计数），数据从 index 11 开始
+        result = pd.read_excel(out, sheet_name="HEBING-PL", header=None)
+        assert result.iloc[8, 3] == "本年累计数", "D 列表头应为「本年累计数」"
+        rows = {}
+        for i in range(11, len(result)):
+            name = str(result.iloc[i, 0]).strip()
+            if name and name != "nan":
+                rows[name] = result.iloc[i, 3]
+        assert rows["营业收入"] == pytest.approx(300), "D 列 = 合计数（100+200）"
+        assert rows["管理费用"] == pytest.approx(30)
 
     def test_union_alignment_for_extra_items(self, tmp_path):
         """并集对齐：某 OU 独有的项目要保留，其他 OU 留空"""
@@ -178,14 +182,15 @@ class TestMergeReports:
                            [("营业收入", "200"), ("公允价值变动收益", "50")], "本年累计数")
 
         out = tmp_path / "out.xlsx"
-        merge_reports(src, out)
+        merge_reports(src, out, "HEBING")
 
-        result = pd.read_excel(out, sheet_name="PL-本年累计数")
-        names = set(result["报表项目"])
+        result = pd.read_excel(out, sheet_name="HEBING-PL", header=None)
+        names = set(result.iloc[11:, 0].astype(str).str.strip())
         assert "公允价值变动收益" in names, "独有的项目要按并集保留"
-        row = result[result["报表项目"] == "公允价值变动收益"].iloc[0]
-        assert row["B02"] == pytest.approx(50)
-        assert pd.isna(row["A01"]), "其他 OU 缺这个项目时应留空，不是 0"
+        for i in range(11, len(result)):
+            if str(result.iloc[i, 0]).strip() == "公允价值变动收益":
+                assert result.iloc[i, 3] == pytest.approx(50), "D 列应为合并数 50"
+                break
 
     def test_skips_empty_tb(self, tmp_path):
         """TB 为空的 OU 不应让合并失败"""
@@ -200,14 +205,14 @@ class TestMergeReports:
             empty_tb.to_excel(writer, sheet_name="A01-TB", index=False, header=False)
 
         out = tmp_path / "out.xlsx"
-        stats = merge_reports(src, out)
+        stats = merge_reports(src, out, "HEBING")
         assert stats.output_path is not None
         assert any("TB" in w for w in stats.warnings), "空 TB 应记警告"
 
     def test_no_source_files_raises(self, tmp_path):
         """目录为空时应报中文错误"""
         with pytest.raises(ReportMergeError) as exc:
-            merge_reports(tmp_path, tmp_path / "out.xlsx")
+            merge_reports(tmp_path, tmp_path / "out.xlsx", "HEBING")
         assert "没找到" in str(exc.value) or "不存在" in str(exc.value)
 
     def test_output_has_all_sheets(self, tmp_path):
@@ -228,11 +233,23 @@ class TestMergeReports:
         make_simple_report(path, "A01", "-PL", [("营业收入", "100")], "本年累计数")
 
         out = tmp_path / "out.xlsx"
-        merge_reports(src, out)
+        merge_reports(src, out, "HEBING")
         sheets = pd.ExcelFile(out).sheet_names
-        assert "BS-期末数" in sheets
-        assert "BS-年初数" in sheets
-        assert "PL-本年累计数" in sheets
+        assert "BS-期末数" in sheets, "BS 对比表保留"
+        assert "BS-年初数" in sheets, "BS 对比表保留"
+        assert "HEBING-BS" in sheets, "客户格式 BS"
+        assert "HEBING-PL" in sheets, "客户格式 PL"
+        # 该测试只造了 BS/PL 数据，TB 为空被跳过（属正常，有警告记录）
+
+    def test_empty_ou_name_raises(self, tmp_path):
+        """不填 {ou}（合并后 OU 编号）时应报中文错误"""
+        src = tmp_path / "src"
+        src.mkdir()
+        make_simple_report(src / "A01-202611.xlsx", "A01", "-PL",
+                           [("营业收入", "100")], "本年累计数")
+        with pytest.raises(ReportMergeError) as exc:
+            merge_reports(src, tmp_path / "out.xlsx", "  ")
+        assert "OU" in str(exc.value)
 
     def test_duplicate_ou_code_skipped(self, tmp_path):
         """同一 OU 编号出现两次时保留第一个并警告"""
@@ -244,6 +261,125 @@ class TestMergeReports:
                            [("营业收入", "999")], "本年累计数")
 
         out = tmp_path / "out.xlsx"
-        stats = merge_reports(src, out)
+        stats = merge_reports(src, out, "HEBING")
         assert stats.ou_count == 1, "同 OU 编号应去重"
         assert stats.skipped_files, "重复的文件应记入跳过清单"
+
+
+def _make_full_src(tmp_path: Path) -> Path:
+    """造一个完整的双 OU 源目录（含 BS 期末/年初、PL、TB 数据）"""
+    src = tmp_path / "src"
+    src.mkdir()
+    for ou, end, begin, revenue in (("A01", "100", "80", "100"), ("B02", "200", "160", "200")):
+        path = src / f"{ou}-202611.xlsx"
+        # BS：表头 index 8，数据 index 11 起
+        bs = pd.DataFrame(index=range(13), columns=range(3))
+        bs.iloc[8, 1] = "期末余额"
+        bs.iloc[8, 2] = "年初余额"
+        bs.iloc[11, 0] = "货币资金"
+        bs.iloc[11, 1] = end
+        bs.iloc[11, 2] = begin
+        with pd.ExcelWriter(path, engine="openpyxl") as writer:
+            bs.to_excel(writer, sheet_name=f"{ou}-BS", index=False, header=False)
+        make_simple_report(path, ou, "-PL", [("营业收入", revenue)], "本年累计数")
+        # TB：一行数据，「公司」列带 OU 编号
+        make_tb(path, ou, [[ou, "1002010101", None, "银行存款", None,
+                            1, 0, 0, 0, 1, 0, 0, 0, "CNY", 1, 0]])
+    return src
+
+
+class TestClientFormat:
+    """客户格式输出：{ou}-BS / {ou}-PL / {ou}-TB 的结构与数值
+
+    用户要求产出与客户提供的报表格式一致：
+      - {ou}-BS：列标题「期末余额/年初余额」，都是合并数
+      - {ou}-PL：表头 1-11 行，数据从 12 行开始，合并数在 D 列，B/C 留空并隐藏
+      - {ou}-TB：1-4 行表头，数据从第 5 行开始
+    """
+
+    def test_client_bs_structure_and_values(self, tmp_path):
+        """{ou}-BS：表头文字、数据起始行、两列合并数"""
+        src = _make_full_src(tmp_path)
+        out = tmp_path / "out.xlsx"
+        merge_reports(src, out, "HEBING")
+
+        df = pd.read_excel(out, sheet_name="HEBING-BS", header=None)
+        assert df.iloc[8, 1] == "期末余额", "B 列表头"
+        assert df.iloc[8, 2] == "年初余额", "C 列表头"
+        assert df.iloc[11, 0] == "货币资金", "数据从 index 11 开始"
+        # 合并数：期末 100+200=300，年初 80+160=240
+        assert df.iloc[11, 1] == pytest.approx(300)
+        assert df.iloc[11, 2] == pytest.approx(240)
+
+    def test_client_pl_d_column_and_bc_empty(self, tmp_path):
+        """{ou}-PL：合并数在 D 列，B/C 列（上月数/本月数）必须全空"""
+        src = _make_full_src(tmp_path)
+        out = tmp_path / "out.xlsx"
+        merge_reports(src, out, "HEBING")
+
+        df = pd.read_excel(out, sheet_name="HEBING-PL", header=None)
+        assert df.iloc[8, 1] == "上月数"
+        assert df.iloc[8, 2] == "本月数"
+        assert df.iloc[8, 3] == "本年累计数"
+        assert df.iloc[11, 0] == "营业收入"
+        assert df.iloc[11, 3] == pytest.approx(300), "D 列 = 合并数"
+        # B/C 数据区必须全空
+        assert df.iloc[11:, 1:3].isna().all().all(), "B/C 列应留空"
+
+    def test_hide_columns_bc_on_pl_only(self, tmp_path):
+        """B/C 列只在 PL 与费用表隐藏；{ou}-BS 的 B/C 是数据列，不能隐藏"""
+        from openpyxl import load_workbook
+        src = _make_full_src(tmp_path)
+        out = tmp_path / "out.xlsx"
+        merge_reports(src, out, "HEBING")
+
+        wb = load_workbook(out)
+        pl = wb["HEBING-PL"]
+        assert pl.column_dimensions["B"].hidden, "PL 的 B 列应隐藏"
+        assert pl.column_dimensions["C"].hidden, "PL 的 C 列应隐藏"
+        bs = wb["HEBING-BS"]
+        assert not bs.column_dimensions["B"].hidden, "BS 的 B 列是数据列，不应隐藏"
+
+    def test_client_tb_structure(self, tmp_path):
+        """{ou}-TB：1-4 行表头、数据从第 5 行开始、公司列保留各 OU"""
+        src = _make_full_src(tmp_path)
+        out = tmp_path / "out.xlsx"
+        merge_reports(src, out, "HEBING")
+
+        df = pd.read_excel(out, sheet_name="HEBING-TB", header=None)
+        assert df.iloc[0, 0] == "科目汇总试算表", "第 1 行标题"
+        assert "HEBING" in str(df.iloc[1, 0]), "第 2 行公司信息带 {ou}"
+        assert df.iloc[2, 0] == "公司", "第 3 行列标题第一层"
+        assert df.iloc[3, 5] == "借方", "第 4 行列标题第二层（期初余额借方）"
+        # 数据从 index 4 开始，「公司」列保留各 OU
+        assert df.iloc[4, 0] == "A01"
+        assert df.iloc[5, 0] == "B02"
+
+    def test_period_in_metadata(self, tmp_path):
+        """标题区的「本期：」应取自文件名里的期间"""
+        src = _make_full_src(tmp_path)
+        out = tmp_path / "out.xlsx"
+        merge_reports(src, out, "HEBING")
+
+        df = pd.read_excel(out, sheet_name="HEBING-PL", header=None)
+        assert "202611" in str(df.iloc[2, 2]), "本期行应含期间"
+
+    def test_fee_sheets_named_with_ou(self, tmp_path):
+        """费用表 sheet 名为 {ou}-销售费用 等"""
+        src = _make_full_src(tmp_path)
+        for ou in ("A01", "B02"):
+            make_simple_report(src / f"{ou}-202611.xlsx", ou, "-销售费用",
+                               [("销售费用汇总", "5")], "本年累计数")
+            make_simple_report(src / f"{ou}-202611.xlsx", ou, "-管理费用",
+                               [("管理费用汇总", "6")], "本年累计数")
+            make_simple_report(src / f"{ou}-202611.xlsx", ou, "-研发费用",
+                               [("研发费用汇总", "7")], "本年累计数")
+        out = tmp_path / "out.xlsx"
+        merge_reports(src, out, "HEBING")
+
+        sheets = pd.ExcelFile(out).sheet_names
+        assert "HEBING-销售费用" in sheets
+        assert "HEBING-管理费用" in sheets
+        assert "HEBING-研发费用" in sheets
+        df = pd.read_excel(out, sheet_name="HEBING-销售费用", header=None)
+        assert df.iloc[11, 3] == pytest.approx(10), "明细合并数 5+5"

@@ -1,6 +1,6 @@
 """阿里报表合并引擎 — 纯逻辑，零 UI 依赖。
 
-功能：把一个目录下多家 OU（公司）的财务报表横向合并成一张总表。
+功能：把一个目录下多家 OU（公司）的财务报表合并成一张总表。
 
 源数据约定（阿里导出格式）：
     目录里每个文件是「{OU编号}-{期间}.xlsx」，含 6 个 sheet：
@@ -11,41 +11,65 @@
       {OU}-销售费用  同上
       {OU}-TB        科目汇总试算表：双层表头（index 2-3），index 4 起是数据
 
-合并方式：
-    BS / PL / 三张费用表 → 横向合并：行标题 = 报表项目，列 = 合计数 + 各 OU
-    TB → 纵向合并（上下拼接），每行保留原始的「公司」列以便区分来源
+合并方式与输出：
+    ① BS-期末数 / BS-年初数（保留）：横向对比格式，行 = 报表项目，
+       列 = 报表项目 + 合计数 + 各 OU，便于逐家核对
+    ② {ou}-BS（客户格式）：新增。期末余额 / 年初余额两列都是合并数，
+       表头结构、数据起始行与客户报表完全一致
+    ③ {ou}-PL、{ou}-销售费用、{ou}-管理费用、{ou}-研发费用（客户格式）：
+       表头为第 1-11 行，数据从第 12 行开始；合并数放在 D 列（本年累计数），
+       B、C 列（上月数 / 本月数）留空并隐藏
+    ④ {ou}-TB（客户格式）：1-4 行为表头，数据从第 5 行开始；
+       数据仍是各 OU 上下合并，「公司」列保留各自 OU 编号以便区分来源
 
-输出：一个 xlsx，含 6 个 sheet
-      BS-期末数 / BS-年初数 / PL-本年累计数 /
-      销售费用-本年累计数 / 管理费用-本年累计数 / 研发费用-本年累计数 / TB
+    {ou} 由用户输入（合并实体的编号/名称），用于 sheet 命名。
 """
 from __future__ import annotations
 
 import threading
+from collections import Counter
 from dataclasses import dataclass, field
 from pathlib import Path
 
 import pandas as pd
 
+from core.utils import safe_name
+
 # 表头所在行（0 基）：BS/PL/费用表 的列标题在第 9 行（index 8）
 HEADER_ROW = 8
-# 数据从 index 11 开始（index 9、10 是空行）
+# 数据从 index 11 开始（Excel 第 12 行；index 9、10 是空行）
 DATA_START = 11
-# TB 表：双层表头在 index 2-3，数据从 index 4 开始
+# TB 表：双层表头在 index 2-3，数据从 index 4 开始（Excel 第 5 行）
 TB_HEADER_ROWS = (2, 3)
 TB_DATA_START = 4
 
-# 要横向合并的报表：sheet 后缀 → (输出 sheet 名, 取哪一列的值, 该列表头文字)
-#   BS 有两列（期末余额、年初余额），各出一个 sheet
-#   PL 和三张费用表只取「本年累计数」
-CROSS_REPORTS = [
-    ("-BS", "BS-期末数", "期末余额"),
-    ("-BS", "BS-年初数", "年初余额"),
-    ("-PL", "PL-本年累计数", "本年累计数"),
-    ("-销售费用", "销售费用-本年累计数", "本年累计数"),
-    ("-管理费用", "管理费用-本年累计数", "本年累计数"),
-    ("-研发费用", "研发费用-本年累计数", "本年累计数"),
+# 需要读取的报表：sheet 后缀 → 数值列表头文字
+#   BS 有两列（期末余额、年初余额）
+#   PL 和三张费用表取「本年累计数」
+READ_SPECS = [
+    ("-BS", "期末余额"),
+    ("-BS", "年初余额"),
+    ("-PL", "本年累计数"),
+    ("-销售费用", "本年累计数"),
+    ("-管理费用", "本年累计数"),
+    ("-研发费用", "本年累计数"),
 ]
+
+# PL 与三张费用表客户格式的标题行文字（与客户提供的报表一致）
+CLIENT_TITLES = {
+    "-PL": "利润表-PRC-PL（新准则）",
+    "-销售费用": "销售费用报表",
+    "-管理费用": "集团管理费用报表",
+    "-研发费用": "集团研发费用报表",
+}
+
+# TB 双层表头文字（16 列，与客户报表逐列一致）
+TB_HEADER_ROW1 = ["公司", "科目代码", "辅助", "科目说明", "辅助说明",
+                  "期初余额", None, "本期发生", None, "期末余额", None,
+                  "未过帐金额", None, "币种", "原币余额", None]
+TB_HEADER_ROW2 = [None, None, None, None, None,
+                  "借方", "贷方", "借方", "贷方", "借方", "贷方",
+                  "本币", "原币", None, "借方", "贷方"]
 
 # TB 的标准列名（16 列）。有些 OU 的 TB 是空表，只有 15 列（缺第二层表头），
 # 上下合并时统一成这套列名。
@@ -70,6 +94,7 @@ class MergeStats:
     output_path: Path | None = None
     ou_count: int = 0
     ou_list: list[str] = field(default_factory=list)
+    period: str = ""
     skipped_files: list[str] = field(default_factory=list)
     sheet_rows: dict[str, int] = field(default_factory=dict)
     warnings: list[str] = field(default_factory=list)
@@ -102,6 +127,14 @@ def extract_ou_code(file_path: Path) -> str:
     if "-" in stem:
         return stem.split("-", 1)[0].strip()
     return stem.strip()
+
+
+def extract_period(file_path: Path) -> str:
+    """从文件名取期间：'CP9-202611.xlsx' → '202611'；无连字符返回空串。"""
+    stem = file_path.stem
+    if "-" in stem:
+        return stem.split("-", 1)[1].strip()
+    return ""
 
 
 def find_sheet(xl: pd.ExcelFile, suffix: str) -> str | None:
@@ -215,17 +248,183 @@ def collect_source_files(folder: Path) -> list[Path]:
     return files
 
 
-def merge_reports(folder, output_path, log=None, progress=None,
-                  stop_event=None) -> MergeStats:
+def _union_order(per_ou_list: list[dict[str, pd.DataFrame]], ou_list: list[str]) -> list[str]:
+    """多个报表的行项目并集。
+
+    顺序以第一个 OU 的行序为基准，其他 OU 独有的项目追加在末尾——
+    这样行顺序与客户报表基本一致，又能容纳个别 OU 独有的项目。
+    """
+    order: list[str] = []
+    seen: set[str] = set()
+    for per_ou in per_ou_list:
+        for ou in ou_list:
+            df = per_ou.get(ou)
+            if df is None:
+                continue
+            for name in df["报表项目"]:
+                if name not in seen:
+                    seen.add(name)
+                    order.append(name)
+    return order
+
+
+def _value_maps(per_ou: dict[str, pd.DataFrame]) -> dict[str, dict[str, float | None]]:
+    """把 {ou: 两列DataFrame} 转成 {ou: {报表项目: 数值}}，便于逐项目取数"""
+    return {ou: dict(zip(df["报表项目"], df["数值"])) for ou, df in per_ou.items()}
+
+
+def _total_for(name: str, maps: dict[str, dict[str, float | None]]) -> float | None:
+    """某行项目的合并数：各 OU 之和。
+
+    所有 OU 都没有值时返回 None（单元格留空），而不是写 0——
+    这样「流动资产」这类小节标题行在合并表里保持空白，与客户报表一致。
+    """
+    total = None
+    for m in maps.values():
+        v = m.get(name)
+        if v is not None:
+            total = v if total is None else total + v
+    return total
+
+
+def build_client_bs(company: str, period: str,
+                    bs_end: dict[str, pd.DataFrame],
+                    bs_begin: dict[str, pd.DataFrame],
+                    ou_list: list[str], order: list[str]) -> pd.DataFrame:
+    """构造客户格式的 BS 表（{ou}-BS）。
+
+    结构与客户提供的资产负债表一致：
+      第 1-3 行：标题 / PRCGAAP(CNY) / 本期
+      第 6 行：币种：CNY
+      第 7 行：公司={ou}（合并）
+      第 9 行（index 8）：列标题「期末余额 / 年初余额」
+      第 12 行（index 11）起：数据，期末列 = 期末合并数，年初列 = 年初合并数
+    """
+    end_maps = _value_maps(bs_end)
+    begin_maps = _value_maps(bs_begin)
+
+    grid = pd.DataFrame(index=range(DATA_START + len(order)), columns=range(3))
+    grid.iloc[0, 2] = "资产负债表-PRC（新准则）"
+    grid.iloc[1, 2] = "PRCGAAP(CNY)"
+    grid.iloc[2, 2] = f"本期：{period}" if period else None
+    grid.iloc[5, 0] = "币种："
+    grid.iloc[5, 1] = "CNY"
+    grid.iloc[6, 0] = f"公司={company}（合并）"
+    grid.iloc[8, 1] = "期末余额"
+    grid.iloc[8, 2] = "年初余额"
+    for i, name in enumerate(order):
+        grid.iloc[DATA_START + i, 0] = name
+        v_end = _total_for(name, end_maps)
+        if v_end is not None:
+            grid.iloc[DATA_START + i, 1] = v_end
+        v_begin = _total_for(name, begin_maps)
+        if v_begin is not None:
+            grid.iloc[DATA_START + i, 2] = v_begin
+    return grid
+
+
+def build_client_pl_fee(title: str, company: str, period: str,
+                        value_header: str, per_ou: dict[str, pd.DataFrame],
+                        ou_list: list[str], order: list[str]) -> pd.DataFrame:
+    """构造客户格式的 PL / 费用表（{ou}-PL、{ou}-管理费用 等）。
+
+    结构与客户提供的报表一致：
+      第 1-3 行：标题 / PRCGAAP(CNY) / 本期
+      第 6 行：币种：CNY
+      第 7 行：公司={ou}（合并）
+      第 9 行（index 8）：列标题「上月数 / 本月数 / 本年累计数」
+      第 12 行（index 11）起：数据，B/C 列留空（写完会被隐藏），D 列 = 合并数
+    """
+    maps = _value_maps(per_ou)
+
+    grid = pd.DataFrame(index=range(DATA_START + len(order)), columns=range(4))
+    grid.iloc[0, 2] = title
+    grid.iloc[1, 2] = "PRCGAAP(CNY)"
+    grid.iloc[2, 2] = f"本期：{period}" if period else None
+    grid.iloc[5, 0] = "币种："
+    grid.iloc[5, 1] = "CNY"
+    grid.iloc[6, 0] = f"公司={company}（合并）"
+    grid.iloc[8, 1] = "上月数"
+    grid.iloc[8, 2] = "本月数"
+    grid.iloc[8, 3] = value_header
+    for i, name in enumerate(order):
+        grid.iloc[DATA_START + i, 0] = name
+        v = _total_for(name, maps)
+        if v is not None:
+            grid.iloc[DATA_START + i, 3] = v
+    return grid
+
+
+def build_client_tb(company: str, period: str, tb_df: pd.DataFrame) -> pd.DataFrame:
+    """构造客户格式的 TB 表（{ou}-TB）。
+
+    1-4 行为表头（标题 / 公司与期间 / 两层列标题），数据从第 5 行开始；
+    数据部分保留各 OU 上下合并的原始内容（「公司」列可区分来源）。
+    """
+    n_rows = TB_DATA_START + len(tb_df)
+    grid = pd.DataFrame(index=range(n_rows), columns=range(16))
+    grid.iloc[0, 0] = "科目汇总试算表"
+    grid.iloc[1, 0] = f"公司: {company}（合并）  期间: {period}  PRCGAAP(CNY)"
+    for j, text in enumerate(TB_HEADER_ROW1):
+        grid.iloc[2, j] = text
+    for j, text in enumerate(TB_HEADER_ROW2):
+        grid.iloc[3, j] = text
+    # 数据逐格写入（TB 数据本身就是 16 列，与客户格式逐列对应）
+    for i in range(len(tb_df)):
+        for j in range(16):
+            v = tb_df.iloc[i, j]
+            if pd.notna(v):
+                grid.iloc[TB_DATA_START + i, j] = v
+    return grid
+
+
+def _assemble_cross(per_ou: dict[str, pd.DataFrame], ou_list: list[str]) -> pd.DataFrame:
+    """把各 OU 的「报表项目 + 数值」横向拼成 OU 对比表（保留给 BS 用）。
+
+    行对齐规则（按并集）：
+      - 行顺序以第一个 OU 为基准，其他 OU 里多出来的项目追加在末尾
+      - 某个 OU 缺某个项目时，该单元格留空（不是 0）
+    列顺序：报表项目 → 合计数 → 各 OU（按编号字母序）
+    """
+    order = _union_order([per_ou], ou_list)
+
+    value_maps = _value_maps(per_ou)
+
+    data: dict[str, list] = {"报表项目": order}
+    # 合计数 = 所有 OU 之和（缺失的项目按 0 计）
+    totals = []
+    for name in order:
+        total = 0.0
+        for ou in ou_list:
+            v = value_maps.get(ou, {}).get(name)
+            if v is not None:
+                total += v
+        totals.append(total)
+    data["合计数"] = totals
+
+    for ou in ou_list:
+        m = value_maps.get(ou, {})
+        data[ou] = [m.get(name) for name in order]
+
+    return pd.DataFrame(data)
+
+
+def merge_reports(folder, output_path, ou_name: str,
+                  log=None, progress=None, stop_event=None) -> MergeStats:
     """合并整个目录的报表，结果写成一个 xlsx。
 
     folder      : 源目录（里面放各 OU 的 xlsx）
     output_path : 输出 xlsx 路径（由用户决定）
+    ou_name     : 合并后的 OU 编号/名称（用户输入），用于 sheet 命名
+                  （{ou}-BS、{ou}-PL、{ou}-TB 等）
     返回 MergeStats；失败抛 ReportMergeError（中文消息）。
     """
     log = log or (lambda msg: None)
     progress = progress or (lambda pct, msg: None)
     stop_event = stop_event or threading.Event()
+
+    if not str(ou_name).strip():
+        raise ReportMergeError("请提供合并后的 OU 编号（{ou}），用于命名输出 sheet（如 HEBING-BS）")
 
     folder = Path(folder)
     if not folder.is_dir():
@@ -239,7 +438,6 @@ def merge_reports(folder, output_path, log=None, progress=None,
     log(f"[信息] 发现 {len(files)} 个源文件")
 
     # ── 读每个文件，登记 OU 编号 ──
-    # ou_files: OU 编号 → 文件路径（同编号出现多次时保留第一个，并警告）
     ou_files: dict[str, Path] = {}
     for p in files:
         ou = extract_ou_code(p)
@@ -259,35 +457,84 @@ def merge_reports(folder, output_path, log=None, progress=None,
     stats.ou_count = len(ou_files)
     log(f"[信息] 有效 OU {stats.ou_count} 个：{'、'.join(stats.ou_list)}")
 
-    # ── 横向合并：BS / PL / 三张费用表 ──
-    sheets: dict[str, pd.DataFrame] = {}
-    total_steps = len(CROSS_REPORTS) + 1  # +1 是 TB
-    done = 0
+    # ── 期间：从文件名取（{OU}-{期间}.xlsx）；不一致时用最多的那个并警告 ──
+    period_counts = Counter(extract_period(p) for p in ou_files.values())
+    period_counts.pop("", None)
+    period = ""
+    if period_counts:
+        period, _ = period_counts.most_common(1)[0]
+        if len(period_counts) > 1:
+            stats.warnings.append(
+                f"源文件期间不一致（{sorted(period_counts)}），标题行采用 {period}")
+    stats.period = period
 
-    for suffix, out_name, value_header in CROSS_REPORTS:
+    company = str(ou_name).strip()
+    ou_safe = safe_name(company) or "合并"
+
+    # ── 读取各报表的 per-OU 数据 ──
+    cross_data: dict[tuple[str, str], dict[str, pd.DataFrame]] = {}
+    total_steps = len(READ_SPECS) + 1  # +1 是 TB
+    done = 0
+    for suffix, value_header in READ_SPECS:
         if stop_event.is_set():
             raise ReportMergeError("用户已请求停止")
-        progress(int(100 * done / total_steps), f"正在合并 {out_name}...")
+        progress(int(100 * done / total_steps), f"正在读取 {suffix} {value_header}...")
         done += 1
 
         per_ou: dict[str, pd.DataFrame] = {}
         for ou, path in ou_files.items():
             df = read_cross_report(path, suffix, value_header)
             if df is None:
-                stats.warnings.append(f"{ou} 缺少 {out_name}（{suffix} / {value_header}），该列留空")
+                stats.warnings.append(f"{ou} 缺少 {value_header}（{suffix}），不参与该表合并")
                 continue
             per_ou[ou] = df
+        cross_data[(suffix, value_header)] = per_ou
 
+    sheets: dict[str, pd.DataFrame] = {}
+    client_sheets: dict[str, pd.DataFrame] = {}
+
+    # ── BS 的 OU 对比表（保留）：便于逐家核对 ──
+    bs_end = cross_data.get(("-BS", "期末余额"), {})
+    bs_begin = cross_data.get(("-BS", "年初余额"), {})
+    if bs_end:
+        sheets["BS-期末数"] = _assemble_cross(bs_end, stats.ou_list)
+        stats.sheet_rows["BS-期末数"] = len(sheets["BS-期末数"])
+        log(f"[完成] BS-期末数：{len(sheets['BS-期末数'])} 行 × {len(sheets['BS-期末数'].columns)} 列")
+    if bs_begin:
+        sheets["BS-年初数"] = _assemble_cross(bs_begin, stats.ou_list)
+        stats.sheet_rows["BS-年初数"] = len(sheets["BS-年初数"])
+        log(f"[完成] BS-年初数：{len(sheets['BS-年初数'])} 行 × {len(sheets['BS-年初数'].columns)} 列")
+
+    # ── {ou}-BS（客户格式）：期末余额 / 年初余额 都是合并数 ──
+    if bs_end or bs_begin:
+        order = _union_order([bs_end, bs_begin], stats.ou_list)
+        df = build_client_bs(company, period, bs_end, bs_begin, stats.ou_list, order)
+        name = f"{ou_safe}-BS"[:31]
+        sheets[name] = df
+        client_sheets[name] = df
+        stats.sheet_rows[name] = len(df)
+        log(f"[完成] {name}：{len(df)} 行 × {len(df.columns)} 列")
+    else:
+        stats.warnings.append("BS：所有 OU 都读不到数据，{ou}-BS 未生成")
+
+    # ── {ou}-PL 与三张费用表（客户格式）：合并数在 D 列，B/C 留空并隐藏 ──
+    for suffix in ("-PL", "-销售费用", "-管理费用", "-研发费用"):
+        if stop_event.is_set():
+            raise ReportMergeError("用户已请求停止")
+        per_ou = cross_data.get((suffix, "本年累计数"), {})
         if not per_ou:
-            stats.warnings.append(f"{out_name}：所有 OU 都读不到数据，已跳过该表")
-            log(f"[警告] {out_name} 所有 OU 都读不到数据，已跳过")
+            stats.warnings.append(f"{CLIENT_TITLES[suffix]}：所有 OU 都读不到数据，已跳过")
             continue
+        order = _union_order([per_ou], stats.ou_list)
+        df = build_client_pl_fee(CLIENT_TITLES[suffix], company, period,
+                                 "本年累计数", per_ou, stats.ou_list, order)
+        name = f"{ou_safe}{suffix}"[:31]
+        sheets[name] = df
+        client_sheets[name] = df
+        stats.sheet_rows[name] = len(df)
+        log(f"[完成] {name}：{len(df)} 行 × {len(df.columns)} 列")
 
-        sheets[out_name] = _assemble_cross(per_ou, stats.ou_list)
-        stats.sheet_rows[out_name] = len(sheets[out_name])
-        log(f"[完成] {out_name}：{len(sheets[out_name])} 行 × {len(sheets[out_name].columns)} 列")
-
-    # ── 纵向合并：TB ──
+    # ── TB：各 OU 上下合并，套客户格式（1-4 行表头，数据从第 5 行开始）──
     if stop_event.is_set():
         raise ReportMergeError("用户已请求停止")
     progress(int(100 * done / total_steps), "正在合并 TB...")
@@ -301,9 +548,12 @@ def merge_reports(folder, output_path, log=None, progress=None,
 
     if tb_parts:
         tb = pd.concat(tb_parts, ignore_index=True)
-        sheets["TB"] = tb
-        stats.sheet_rows["TB"] = len(tb)
-        log(f"[完成] TB：{len(tb)} 行 × {len(tb.columns)} 列")
+        client_tb = build_client_tb(company, period, tb)
+        name = f"{ou_safe}-TB"[:31]
+        sheets[name] = client_tb
+        client_sheets[name] = client_tb
+        stats.sheet_rows[name] = len(client_tb)
+        log(f"[完成] {name}：{len(client_tb)} 行 × {len(client_tb.columns)} 列")
     else:
         stats.warnings.append("TB：所有 OU 的 TB 都为空，已跳过该表")
         log("[警告] TB 所有 OU 都为空，已跳过")
@@ -316,17 +566,35 @@ def merge_reports(folder, output_path, log=None, progress=None,
     out = Path(output_path)
     out.parent.mkdir(parents=True, exist_ok=True)
     try:
-        # 一个 xlsx 多 sheet，直接用 ExcelWriter 写；
+        from openpyxl.utils import get_column_letter
+
         # 写临时文件再替换，避免中途失败留下损坏的半成品底稿
         tmp = out.with_suffix(out.suffix + ".tmp")
         try:
             with pd.ExcelWriter(tmp, engine="openpyxl") as writer:
                 for name, df in sheets.items():
-                    df.to_excel(writer, sheet_name=name[:31], index=False)
+                    df.to_excel(writer, sheet_name=name[:31], index=False, header=False)
+
+                # 客户格式表的后处理：
+                #   ① PL/费用表隐藏 B、C 列（上月数/本月数留空不参与合并）
+                #   ② 数值列（数据区）加千分位格式，与客户报表观感一致
+                for name, df in client_sheets.items():
+                    ws = writer.sheets[name[:31]]
+                    ncols = df.shape[1]
+                    if ncols == 4:  # PL / 费用表（B=上月数、C=本月数）
+                        for col_letter in ("B", "C"):
+                            ws.column_dimensions[col_letter].hidden = True
+                    # 数值列从 Excel 第 12 行（index 11）开始套千分位格式
+                    for col_idx in range(1, ncols):
+                        letter = get_column_letter(col_idx + 1)
+                        for row in range(DATA_START + 2, df.shape[0] + 1):
+                            ws[f"{letter}{row}"].number_format = "#,##0.00"
             tmp.replace(out)
         finally:
             if tmp.exists():
                 tmp.unlink()
+    except ReportMergeError:
+        raise
     except Exception as e:
         raise ReportMergeError(f"保存结果失败：{e}") from e
 
@@ -334,50 +602,3 @@ def merge_reports(folder, output_path, log=None, progress=None,
     progress(100, "合并完成！")
     log(f"[完成] 已保存：{out}")
     return stats
-
-
-def _assemble_cross(per_ou: dict[str, pd.DataFrame], ou_list: list[str]) -> pd.DataFrame:
-    """把各 OU 的「报表项目 + 数值」横向拼成一张总表。
-
-    行对齐规则（按并集）：
-      - 行顺序以第一个 OU 为基准，其他 OU 里多出来的项目追加在末尾
-      - 某个 OU 缺某个项目时，该单元格留空（不是 0）
-    列顺序：报表项目 → 合计数 → 各 OU（按编号字母序）
-    """
-    # 行顺序：先取第一个 OU 的顺序，再把其他 OU 独有的项目追加在后面
-    order: list[str] = []
-    seen: set[str] = set()
-    for ou in ou_list:
-        df = per_ou.get(ou)
-        if df is None:
-            continue
-        for name in df["报表项目"]:
-            if name not in seen:
-                seen.add(name)
-                order.append(name)
-
-    # 每个 OU 的 项目 → 数值 映射
-    value_maps = {}
-    for ou, df in per_ou.items():
-        # 同一项目重复出现时保留第一次（阿里报表里项目名应唯一）
-        value_maps[ou] = dict(zip(df["报表项目"], df["数值"]))
-
-    # data 的列类型不一致：报表项目是文字，其余列是数字，
-    # 所以显式标成 list，避免类型检查器按第一列推断成 list[str]
-    data: dict[str, list] = {"报表项目": order}
-    # 合计数 = 所有 OU 之和（空值不参与，缺失的项目按 0 计）
-    totals = []
-    for name in order:
-        total = 0.0
-        for ou in ou_list:
-            v = value_maps.get(ou, {}).get(name)
-            if v is not None:
-                total += v
-        totals.append(total)
-    data["合计数"] = totals
-
-    for ou in ou_list:
-        m = value_maps.get(ou, {})
-        data[ou] = [m.get(name) for name in order]
-
-    return pd.DataFrame(data)
