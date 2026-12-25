@@ -8,7 +8,7 @@ from __future__ import annotations
 from pathlib import Path
 
 # 读不到 VERSION 文件时的回退版本（应与 core/VERSION 保持一致）
-FALLBACK_VERSION = "1.2.1"
+FALLBACK_VERSION = "1.2.2"
 
 
 def get_version() -> str:

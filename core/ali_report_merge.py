@@ -445,23 +445,16 @@ def _assemble_cross(per_ou: dict[str, pd.DataFrame], ou_list: list[str]) -> pd.D
     行对齐规则（按并集）：
       - 行顺序以第一个 OU 为基准，其他 OU 里多出来的项目追加在末尾
       - 某个 OU 缺某个项目时，该单元格留空（不是 0）
-    列顺序：报表项目 → 合计数 → 各 OU（按编号字母序）
+    列顺序：报表项目 → 合并数 → 各 OU（按编号字母序）
     """
     order = _union_order([per_ou], ou_list)
 
     value_maps = _value_maps(per_ou)
 
     data: dict[str, list] = {"报表项目": order}
-    # 合计数 = 所有 OU 之和（缺失的项目按 0 计）
-    totals = []
-    for name in order:
-        total = 0.0
-        for ou in ou_list:
-            v = value_maps.get(ou, {}).get(name)
-            if v is not None:
-                total += v
-        totals.append(total)
-    data["合计数"] = totals
+    # 合并数 = 所有 OU 之和；所有 OU 都无值的小节标题行（如「流动资产」）留空，不写 0
+    totals = [_total_for(name, value_maps) for name in order]
+    data["合并数"] = totals
 
     for ou in ou_list:
         m = value_maps.get(ou, {})
@@ -643,7 +636,10 @@ def merge_reports(folder, output_path, ou_name: str,
         try:
             with pd.ExcelWriter(tmp, engine="openpyxl") as writer:
                 for name, df in sheets.items():
-                    df.to_excel(writer, sheet_name=name[:31], index=False, header=False)
+                    # BS 对比表带表头行（报表项目 / 合并数 / 各 OU 编号）；
+                    # 客户格式表的表头在表内（1-11 行），所以不写列名行
+                    with_header = name in ("BS-期末数", "BS-年初数")
+                    df.to_excel(writer, sheet_name=name[:31], index=False, header=with_header)
 
                 # 客户格式表的后处理：
                 #   ① PL/费用表隐藏 B、C 列（上月数/本月数留空不参与合并）

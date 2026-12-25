@@ -530,3 +530,52 @@ class TestOUMergeProcess:
         assert ws.column_dimensions["B"].hidden
         assert ws.column_dimensions["C"].hidden
         assert not ws.column_dimensions["E"].hidden, "E 列（OU 数据）不应隐藏"
+
+
+class TestBSCompareHeader:
+    """BS-期末数 / BS-年初数 的对比表要有表头行
+
+    表头：报表项目 | 合并数 | 各 OU 编号……
+    数据从第 2 行开始（index 1）。
+    """
+
+    def test_bs_end_header_row(self, tmp_path):
+        """BS-期末数 第 1 行应为表头：报表项目、合并数、OU 编号"""
+        src = _make_full_src(tmp_path)
+        out = tmp_path / "out.xlsx"
+        merge_reports(src, out, "HEBING")
+
+        df = pd.read_excel(out, sheet_name="BS-期末数", header=None)
+        header = [str(x) for x in df.iloc[0].tolist()]
+        assert header[0] == "报表项目", f"首列应为报表项目，实际 {header[:3]}"
+        assert header[1] == "合并数", f"第二列应为合并数，实际 {header[:3]}"
+        assert "A01" in header and "B02" in header, "后续列应为 OU 编号"
+
+    def test_bs_begin_header_row(self, tmp_path):
+        """BS-年初数 第 1 行应为表头：报表项目、合并数、OU 编号"""
+        src = _make_full_src(tmp_path)
+        out = tmp_path / "out.xlsx"
+        merge_reports(src, out, "HEBING")
+
+        df = pd.read_excel(out, sheet_name="BS-年初数", header=None)
+        header = [str(x) for x in df.iloc[0].tolist()]
+        assert header[0] == "报表项目"
+        assert header[1] == "合并数"
+        assert "A01" in header and "B02" in header
+
+    def test_bs_data_below_header(self, tmp_path):
+        """表头在第 1 行，数据从第 2 行开始；合并数 = 各 OU 之和"""
+        src = _make_full_src(tmp_path)
+        out = tmp_path / "out.xlsx"
+        merge_reports(src, out, "HEBING")
+
+        df = pd.read_excel(out, sheet_name="BS-期末数", header=None)
+        header = [str(x) for x in df.iloc[0].tolist()]
+        # 数据行（index 1 起）找「货币资金」：A01=100, B02=200 → 合并数 300
+        data = df.iloc[1:]
+        row = data[data[0].astype(str).str.strip() == "货币资金"]
+        assert not row.empty, "数据应从第 2 行开始"
+        r = row.iloc[0]
+        assert r[1] == pytest.approx(300), "合并数 = 100+200"
+        assert r[header.index("A01")] == pytest.approx(100)
+        assert r[header.index("B02")] == pytest.approx(200)

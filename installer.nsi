@@ -10,7 +10,7 @@
 Unicode True
 
 !ifndef APP_VERSION
-  !define APP_VERSION "1.2.1"
+  !define APP_VERSION "1.2.2"
 !endif
 
 !define APP_NAME "审计九部小工具"
