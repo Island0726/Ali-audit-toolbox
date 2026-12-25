@@ -1,6 +1,6 @@
-"""阿里报表合并引擎测试。
+"""阿里报表汇总引擎测试。
 
-背景：阿里报表合并是把一个目录下各 OU（公司）的财务报表横向合并成总表。
+背景：阿里报表汇总是把一个目录下各 OU（公司）的财务报表横向汇总成总表。
 审计场景里最容易出事故的是「合计数算错」「行项目对不齐」「空表参与合并」，
 这些都要用测试锁住。
 
@@ -579,3 +579,55 @@ class TestBSCompareHeader:
         assert r[1] == pytest.approx(300), "合并数 = 100+200"
         assert r[header.index("A01")] == pytest.approx(100)
         assert r[header.index("B02")] == pytest.approx(200)
+
+
+class TestDefaultOutputFilename:
+    """默认导出文件名：{ou}_{期间}汇总报表.xlsx"""
+
+    def test_default_name_format(self):
+        """默认文件名 = {ou}_{期间}汇总报表.xlsx"""
+        from core.ali_report_merge import default_output_filename
+        assert default_output_filename("TT2汇总", "202611") == "TT2汇总_202611汇总报表.xlsx"
+
+    def test_default_name_without_period(self):
+        """没填期间时退回 {ou}汇总报表.xlsx（不留下多余下划线）"""
+        from core.ali_report_merge import default_output_filename
+        assert default_output_filename("TT2汇总", "") == "TT2汇总汇总报表.xlsx"
+
+    def test_default_name_without_ou(self):
+        """没填 ou 时也应给出一个可用文件名"""
+        from core.ali_report_merge import default_output_filename
+        name = default_output_filename("", "202611")
+        assert name.endswith("汇总报表.xlsx")
+
+
+class TestUserPeriod:
+    """期间由用户输入，覆盖文件名自动解析出的期间"""
+
+    def test_user_period_overrides_header(self, tmp_path):
+        """用户填的期间应写进标题行「本期：」"""
+        src = _make_full_src(tmp_path)
+        out = tmp_path / "out.xlsx"
+        merge_reports(src, out, "HEBING", period="209912")
+
+        df = pd.read_excel(out, sheet_name="HEBING-PL", header=None)
+        assert "209912" in str(df.iloc[2, 2]), "本期行应使用用户输入的期间"
+        assert "202611" not in str(df.iloc[2, 2])
+
+    def test_auto_period_when_not_provided(self, tmp_path):
+        """不填期间时仍自动从文件名取（向后兼容）"""
+        src = _make_full_src(tmp_path)
+        out = tmp_path / "out.xlsx"
+        merge_reports(src, out, "HEBING")
+
+        df = pd.read_excel(out, sheet_name="HEBING-PL", header=None)
+        assert "202611" in str(df.iloc[2, 2]), "未填期间时应自动取文件名里的期间"
+
+    def test_user_period_in_tb_header(self, tmp_path):
+        """TB 表第 2 行的「期间:」也应使用用户输入的期间"""
+        src = _make_full_src(tmp_path)
+        out = tmp_path / "out.xlsx"
+        merge_reports(src, out, "HEBING", period="209912")
+
+        df = pd.read_excel(out, sheet_name="HEBING-TB", header=None)
+        assert "209912" in str(df.iloc[1, 0])

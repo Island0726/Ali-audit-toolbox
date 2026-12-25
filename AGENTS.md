@@ -55,7 +55,7 @@
 │   ├── sample_engine.py     # 凭证抽查引擎（科目过滤 + 多种抽样规则）
 │   ├── aging_engine.py / aging_sampler.py / aging_export.py
 │   │                        # 账龄分析（往来款分档、坏账测算、抽样推荐）
-│   ├── ali_report_merge.py  # 阿里报表合并（各 OU 报表横向/纵向合并）
+│   ├── ali_report_merge.py  # 阿里报表汇总（各 OU 报表横向/纵向汇总）
 │   ├── tbd_app_widget 对应的引擎：
 │   │   tbd_tagger.py        # 阿里TBD 打标（报表科目口径、对方科目、四费表）
 │   │   tbd_splitter.py      # 阿里TBD 按法人公司拆分/合并（含行数守恒校验）
@@ -72,7 +72,7 @@
 │   ├── rename_tool.py       # 批量修改文件名
 │   ├── journal_tool.py      # 序时帐处理
 │   ├── aging_tool.py        # 账龄分析
-│   ├── ali_report_merge_tool.py  # 阿里报表合并
+│   ├── ali_report_merge_tool.py  # 阿里报表汇总
 │   ├── tbd_tool.py / tbd_app_widget.py
 │   │                        # 阿里TBD打标（薄封装 + 实现界面）
 │   ├── ali_journal_tool.py  # 阿里TBD对方科目

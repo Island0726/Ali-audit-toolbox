@@ -73,7 +73,36 @@
 
 ---
 
-## 2026-12-25 v1.2.2 阿里报表合并：BS 对比表加表头行
+## 2026-12-25 v1.2.3 阿里报表汇总：改名 + 期间用户输入 + 默认文件名
+
+**需求**：
+1. 工具名「阿里报表合并」→「**阿里报表汇总**」
+2. 导出文件名默认 `{ou}_{期间}汇总报表.xlsx`，`{期间}` 由用户自行输入
+
+**改动**：
+
+- `ui/main_window.py`：工具名改为「阿里报表汇总」，简介改为「把各 OU 的财务报表汇总成一张总表」
+- `ui/ali_report_merge_tool.py`：
+  - 新增「③ 会计期间」输入框（`period_edit`），必填（为空时弹提示）
+  - 「选择保存路径」默认文件名改为 `{ou}_{期间}汇总报表.xlsx`
+    （`_default_filename()` → 调引擎 `default_output_filename`）
+  - 界面文案「合并」统一改「汇总」
+- `core/ali_report_merge.py`：
+  - 新增 `default_output_filename(ou_name, period)` → `{ou}_{期间}汇总报表.xlsx`
+  - `merge_reports(..., period="")` 新增可选参数：填了就用用户输入的期间
+    （写入各表「本期：」/ TB「期间:」），不填仍自动从文件名取，向后兼容旧调用
+- 文档与注释同步改名：`docs/交接文档.md`、`AGENTS.md`、docstring
+
+**备份路径**：`backups/报表汇总改名与期间前`
+
+**验证**：
+- 新增 `TestDefaultOutputFilename`（3）+ `TestUserPeriod`（3）
+  + `tests/test_ali_report_merge_ui.py`（4，含期间输入框/默认文件名/期间必填校验）
+- `pytest tests/ -q`：**610 passed**（原 600 + 新增 10）
+- `ruff check .`：All checks passed；`mypy main.py core ui`：Success（37 文件）
+
+---
+
 
 **需求**：BS-期末数、BS-年初数 需要增加表头，分别为：报表项目、合并数、OU 编号……
 

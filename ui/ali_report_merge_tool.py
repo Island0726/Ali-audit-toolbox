@@ -1,14 +1,15 @@
-"""阿里报表合并 — UI 组件
+"""阿里报表汇总 — UI 组件
 
-功能：把一个目录下各 OU（公司）的财务报表横向合并成一张总表。
+功能：把一个目录下各 OU（公司）的财务报表横向汇总成一张总表。
 
 用法：
   ① 选择存放各 OU 报表的文件夹（里面是 {OU编号}-{期间}.xlsx）
-  ② 选择输出路径与文件名
-  ③ 点开始合并
+  ② 填合并后 OU 编号与会计期间（期间由用户自行输入）
+  ③ 选择输出路径（默认文件名 {ou}_{期间}汇总报表.xlsx）
+  ④ 点开始汇总
 
 产出：一个 xlsx，含 BS 期末数 / BS 年初数 / PL 本年累计数 /
-     销售费用 / 管理费用 / 研发费用（本年累计数）/ TB（上下合并）。
+     销售费用 / 管理费用 / 研发费用（本年累计数）/ TB（上下汇总）。
 """
 from __future__ import annotations
 
@@ -29,7 +30,11 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
-from core.ali_report_merge import ReportMergeError, merge_reports
+from core.ali_report_merge import (
+    ReportMergeError,
+    default_output_filename,
+    merge_reports,
+)
 from core.theme import make_card
 
 
@@ -39,11 +44,13 @@ class _MergeBridge(QObject):
     done = Signal(object)
     failed = Signal(str)
 
-    def __init__(self, folder: Path, output_path: Path, ou_name: str, parent=None):
+    def __init__(self, folder: Path, output_path: Path, ou_name: str,
+                 period: str = "", parent=None):
         super().__init__(parent)
         self._folder = folder
         self._output = output_path
         self._ou_name = ou_name
+        self._period = period
         self._stop = threading.Event()
 
     def start(self):
@@ -61,7 +68,7 @@ class _MergeBridge(QObject):
                 self.log_line.emit(f"[进度 {pct}%] {msg}")
 
             stats = merge_reports(
-                self._folder, self._output, self._ou_name,
+                self._folder, self._output, self._ou_name, self._period,
                 log=safe_log, progress=safe_progress, stop_event=self._stop,
             )
             self.done.emit(stats)
@@ -72,7 +79,7 @@ class _MergeBridge(QObject):
 
 
 class AliReportMergeTool(QWidget):
-    """阿里报表合并"""
+    """阿里报表汇总"""
 
     status_message = Signal(str)
 
@@ -104,16 +111,24 @@ class AliReportMergeTool(QWidget):
         src_layout.addWidget(self.src_count)
         layout.addWidget(src_box)
 
-        # ② 合并后 OU 编号（用户输入，用于 sheet 命名）
-        ou_box = make_card("② 合并后 OU 编号（{ou}，用于 sheet 命名）")
+        # ② 汇总后 OU 编号（用户输入，用于 sheet 命名）
+        ou_box = make_card("② 汇总后 OU 编号（{ou}，用于 sheet 命名）")
         ou_layout = QVBoxLayout(ou_box)
         self.ou_edit = QLineEdit()
-        self.ou_edit.setPlaceholderText("如：TT2合并（输出 sheet 会叫 TT2合并-BS、TT2合并-PL、TT2合并-TB 等）")
+        self.ou_edit.setPlaceholderText("如：TT2汇总（输出 sheet 会叫 TT2汇总-BS、TT2汇总-PL、TT2汇总-TB 等）")
         ou_layout.addWidget(self.ou_edit)
         layout.addWidget(ou_box)
 
-        # ③ 输出路径与文件名（由用户决定）
-        out_box = make_card("③ 输出文件（路径与命名由您决定）")
+        # ③ 会计期间（用户自行输入，写进表头「本期：」和默认文件名）
+        period_box = make_card("③ 会计期间（{期间}，用户自行输入）")
+        period_layout = QVBoxLayout(period_box)
+        self.period_edit = QLineEdit()
+        self.period_edit.setPlaceholderText("如：202611（写入各表「本期：」行和默认文件名）")
+        period_layout.addWidget(self.period_edit)
+        layout.addWidget(period_box)
+
+        # ④ 输出路径与文件名（默认 {ou}_{期间}汇总报表.xlsx）
+        out_box = make_card("④ 输出文件（默认文件名 {ou}_{期间}汇总报表.xlsx）")
         out_layout = QVBoxLayout(out_box)
         self.out_edit = QLineEdit()
         self.out_edit.setPlaceholderText("选择结果保存位置与文件名...")
@@ -126,11 +141,11 @@ class AliReportMergeTool(QWidget):
         out_layout.addLayout(row2)
         layout.addWidget(out_box)
 
-        # ④ 操作区
-        act_box = make_card("④ 开始合并")
+        # ⑤ 操作区
+        act_box = make_card("⑤ 开始汇总")
         act_layout = QVBoxLayout(act_box)
         btn_row = QHBoxLayout()
-        self.btn_run = QPushButton("▶ 开始合并")
+        self.btn_run = QPushButton("▶ 开始汇总")
         self.btn_run.setObjectName("primary")
         self.btn_run.clicked.connect(self._on_run)
         self.btn_stop = QPushButton("⏹ 停止")
@@ -161,11 +176,16 @@ class AliReportMergeTool(QWidget):
             n = len(list(Path(path).glob("*.xlsx")))
             self.src_count.setText(f"该目录下共有 {n} 个 xlsx 文件")
 
+    def _default_filename(self) -> str:
+        """默认导出文件名：{ou}_{期间}汇总报表.xlsx（ou/期间由用户填）"""
+        return default_output_filename(
+            self.ou_edit.text().strip(), self.period_edit.text().strip())
+
     def _on_browse_out(self):
         if self._busy:
             return
         path, _ = QFileDialog.getSaveFileName(
-            self, "选择保存路径", "合并报表.xlsx", "Excel 文件 (*.xlsx)")
+            self, "选择保存路径", self._default_filename(), "Excel 文件 (*.xlsx)")
         if path:
             if not path.lower().endswith(".xlsx"):
                 path += ".xlsx"
@@ -176,12 +196,16 @@ class AliReportMergeTool(QWidget):
             return
         src = self.src_edit.text().strip()
         ou_name = self.ou_edit.text().strip()
+        period = self.period_edit.text().strip()
         out = self.out_edit.text().strip()
         if not src:
             QMessageBox.warning(self, "提示", "请先选择源数据文件夹")
             return
         if not ou_name:
-            QMessageBox.warning(self, "提示", "请先填写合并后 OU 编号（{ou}），用于 sheet 命名")
+            QMessageBox.warning(self, "提示", "请先填写汇总后 OU 编号（{ou}），用于 sheet 命名")
+            return
+        if not period:
+            QMessageBox.warning(self, "提示", "请先填写会计期间（{期间}），如 202611")
             return
         if not out:
             QMessageBox.warning(self, "提示", "请先选择输出路径与文件名")
@@ -191,10 +215,11 @@ class AliReportMergeTool(QWidget):
         self.log_text.clear()
         self.progress.setValue(0)
         self._append_log(f"[开始] 源目录：{src}")
-        self._append_log(f"[开始] 合并后 OU 编号：{ou_name}")
+        self._append_log(f"[开始] 汇总后 OU 编号：{ou_name}")
+        self._append_log(f"[开始] 会计期间：{period}")
         self._append_log(f"[开始] 输出：{out}")
 
-        self._bridge = _MergeBridge(Path(src), Path(out), ou_name, self)
+        self._bridge = _MergeBridge(Path(src), Path(out), ou_name, period, self)
         self._bridge.log_line.connect(self._append_log)
         self._bridge.done.connect(self._on_done)
         self._bridge.failed.connect(self._on_failed)
@@ -208,19 +233,19 @@ class AliReportMergeTool(QWidget):
     def _on_done(self, stats):
         self._set_busy(False)
         self.progress.setValue(100)
-        self._append_log(f"[完成] 共合并 {stats.ou_count} 个 OU，已保存：{stats.output_path}")
+        self._append_log(f"[完成] 共汇总 {stats.ou_count} 个 OU，已保存：{stats.output_path}")
         if stats.skipped_files:
             self._append_log(f"[提示] 跳过 {len(stats.skipped_files)} 个文件")
         if stats.warnings:
             self._append_log(f"[提示] 共 {len(stats.warnings)} 条警告，请查看上方日志")
-        self.status_message.emit(f"合并完成：{stats.ou_count} 个 OU")
-        QMessageBox.information(self, "完成", f"合并完成！\n\n结果保存在：\n{stats.output_path}")
+        self.status_message.emit(f"汇总完成：{stats.ou_count} 个 OU")
+        QMessageBox.information(self, "完成", f"汇总完成！\n\n结果保存在：\n{stats.output_path}")
 
     def _on_failed(self, msg):
         self._set_busy(False)
         self._append_log(f"[❌] {msg}")
-        QMessageBox.critical(self, "合并失败", msg)
-        self.status_message.emit("合并失败")
+        QMessageBox.critical(self, "汇总失败", msg)
+        self.status_message.emit("汇总失败")
 
     def _set_busy(self, busy: bool):
         self._busy = busy

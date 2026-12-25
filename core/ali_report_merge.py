@@ -1,4 +1,4 @@
-"""阿里报表合并引擎 — 纯逻辑，零 UI 依赖。
+"""阿里报表汇总引擎 — 纯逻辑，零 UI 依赖。
 
 功能：把一个目录下多家 OU（公司）的财务报表合并成一张总表。
 
@@ -13,7 +13,7 @@
 
 合并方式与输出：
     ① BS-期末数 / BS-年初数（保留）：横向对比格式，行 = 报表项目，
-       列 = 报表项目 + 合计数 + 各 OU，便于逐家核对
+       列 = 报表项目 + 合并数 + 各 OU，便于逐家核对
     ② {ou}-BS（客户格式）：新增。期末余额 / 年初余额两列都是合并数，
        表头结构、数据起始行与客户报表完全一致
     ③ {ou}-PL、{ou}-销售费用、{ou}-管理费用、{ou}-研发费用（客户格式）：
@@ -463,7 +463,20 @@ def _assemble_cross(per_ou: dict[str, pd.DataFrame], ou_list: list[str]) -> pd.D
     return pd.DataFrame(data)
 
 
-def merge_reports(folder, output_path, ou_name: str,
+def default_output_filename(ou_name: str, period: str) -> str:
+    """默认导出文件名：{ou}_{期间}汇总报表.xlsx
+
+    两段都过一起 safe_name（用户可能填了带斜杠/冒号的名字），
+    空值时留空不报错，保证总能出一个可用的文件名。
+    """
+    ou = safe_name(str(ou_name).strip()) if str(ou_name).strip() else "汇总"
+    per = safe_name(str(period).strip()) if str(period).strip() else ""
+    if per:
+        return f"{ou}_{per}汇总报表.xlsx"
+    return f"{ou}汇总报表.xlsx"
+
+
+def merge_reports(folder, output_path, ou_name: str, period: str = "",
                   log=None, progress=None, stop_event=None) -> MergeStats:
     """合并整个目录的报表，结果写成一个 xlsx。
 
@@ -471,6 +484,8 @@ def merge_reports(folder, output_path, ou_name: str,
     output_path : 输出 xlsx 路径（由用户决定）
     ou_name     : 合并后的 OU 编号/名称（用户输入），用于 sheet 命名
                   （{ou}-BS、{ou}-PL、{ou}-TB 等）
+    period      : 会计期间（用户输入，如 202611）。不填则从源文件名
+                  （{OU}-{期间}.xlsx）自动取；填了就用用户输入的值。
     返回 MergeStats；失败抛 ReportMergeError（中文消息）。
     """
     log = log or (lambda msg: None)
@@ -511,15 +526,20 @@ def merge_reports(folder, output_path, ou_name: str,
     stats.ou_count = len(ou_files)
     log(f"[信息] 有效 OU {stats.ou_count} 个：{'、'.join(stats.ou_list)}")
 
-    # ── 期间：从文件名取（{OU}-{期间}.xlsx）；不一致时用最多的那个并警告 ──
-    period_counts = Counter(extract_period(p) for p in ou_files.values())
-    period_counts.pop("", None)
-    period = ""
-    if period_counts:
-        period, _ = period_counts.most_common(1)[0]
-        if len(period_counts) > 1:
-            stats.warnings.append(
-                f"源文件期间不一致（{sorted(period_counts)}），标题行采用 {period}")
+    # ── 期间：优先用户输入；不填则从文件名取（{OU}-{期间}.xlsx），
+    #    不一致时用最多的那个并警告 ──
+    user_period = str(period).strip()
+    if user_period:
+        period = user_period
+    else:
+        period_counts = Counter(extract_period(p) for p in ou_files.values())
+        period_counts.pop("", None)
+        period = ""
+        if period_counts:
+            period, _ = period_counts.most_common(1)[0]
+            if len(period_counts) > 1:
+                stats.warnings.append(
+                    f"源文件期间不一致（{sorted(period_counts)}），标题行采用 {period}")
     stats.period = period
 
     company = str(ou_name).strip()
